@@ -73,13 +73,17 @@ export class UsageHistory {
     const accounts = [...current, ...archived].map(({ id, kind, label, slot }) => ({ id, kind,
       label: remote && slot !== "deepseek" ? publicAccountLabel(slot, /\b(?:claude|gpt|gemini|grok)-\d+\b/i.test(label) ? "" : label) : label,
       archived: !linkedIds.has(id) }));
-    const account = accounts.find(a => a.id === query.account) ?? accounts[0];
-    const series = !account ? [] : (account.kind === "deepseek" ? ["USD", "CNY"] as const : QUOTA_METRICS).flatMap(metric => {
-      const rows = this.samples.all(account.id, metric, bucket(query.from), bucket(query.to - 1), query.from, query.to) as unknown as Array<UsageHistoryPoint & { resetAt: number | null }>;
-      const points = rows.map(({ at, value, resetAt }) => ({ at, value, ...(resetAt === null ? {} : { resetAt }) }));
-      return points.length ? [{ metric, points }] : [];
-    });
-    return { accounts, account: account?.id ?? null, series };
+    const first = accounts.find(a => a.id === query.account) ?? accounts[0];
+    const requested = query.accountIds === undefined ? new Set(first ? [first.id] : []) : new Set(query.accountIds);
+    const selected = accounts.filter(account => requested.has(account.id));
+    const series = selected.flatMap(({ id, kind }) =>
+      (kind === "deepseek" ? ["USD", "CNY"] as const : QUOTA_METRICS).flatMap(metric => {
+        const rows = this.samples.all(id, metric, bucket(query.from), bucket(query.to - 1), query.from, query.to) as unknown as Array<UsageHistoryPoint & { resetAt: number | null }>;
+        const points = rows.map(({ at, value, resetAt }) => ({ at, value, ...(resetAt === null ? {} : { resetAt }) }));
+        return points.length ? [{ accountId: id, metric, points }] : [];
+      }));
+    const accountIds = selected.map(a => a.id);
+    return { accounts, account: accountIds[0] ?? null, accountIds, series };
   }
 
   private id(slot: Account["slot"], generation: number | string) {

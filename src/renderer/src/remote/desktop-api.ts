@@ -362,7 +362,8 @@ export function createRemoteApi(hooks: RemoteApiHooks): RemoteApi {
       document.documentElement.style.colorScheme = theme;
     },
     usage,
-    usageHistory: ({ from, to, account }) => get(url("/api/usage/history", undefined, { from: String(from), to: String(to), ...(account ? { account } : {}) })),
+    usageHistory: ({ from, to, account, accountIds }) => get(url("/api/usage/history", undefined, { from: String(from), to: String(to),
+      ...(account ? { account } : {}), ...(accountIds !== undefined ? { accounts: accountIds.join(",") } : {}) })),
     openPath: async () => { throw new Error("원격 웹에서는 PC의 파일·폴더를 열 수 없습니다."); },
     previewImage: async () => null,
     async linkAction(_chatId, href, action) {

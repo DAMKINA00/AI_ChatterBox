@@ -223,8 +223,10 @@ export class RemoteFeatures {
     }
     if (get && path === "/api/usage") { await this.usage(url, res, session); return true; }
     if (get && path === "/api/usage/history") {
+      const accounts = url.searchParams.get("accounts");
       const query = parseUsageHistoryQuery({ from: Number(url.searchParams.get("from") ?? NaN),
-        to: Number(url.searchParams.get("to") ?? NaN), account: url.searchParams.get("account") ?? undefined });
+        to: Number(url.searchParams.get("to") ?? NaN), account: url.searchParams.get("account") ?? undefined,
+        ...(accounts === null ? {} : { accountIds: accounts === "" ? [] : accounts.split(",") }) });
       if (!query) throw new HttpError(400, "조회 기간이나 계정을 확인해 주세요.");
       this.ctx.send(res, 200, await this.ctx.call("usage:history-remote", [query]));
       return true;

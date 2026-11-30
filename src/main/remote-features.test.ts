@@ -120,7 +120,7 @@ async function setup(t: { after(fn: () => unknown): void }) {
         claude: { fiveHour: null }, gemini: { weekly: { usedPercent: 1 } },
         accounts: { "gpt-9": { weekly: { usedPercent: 5 } } }, deepseek: { state: "ready", balances: [{ currency: "USD", total: "5.20", granted: "0", toppedUp: "5.20" }] },
       };
-      case "usage:history-remote": return { accounts: [], account: null, series: [] };
+      case "usage:history-remote": return { accounts: [], account: null, accountIds: [], series: [] };
       case "cli-accounts:list": return [
         { accountId: "claude-1", kind: "claude", label: "C1", enabled: true, isDefault: true, authStatus: "authenticated", runningWorkers: 0, configDir: "C:\\Users\\x\\.claude", auth: { loggedIn: true, email: "me@example.com", checkedAt: 1 }, usage: { checkedAt: 1_800_000_000_000, weekly: { usedPercent: 29, resetsAt: 1_800_003_600 } } },
         { accountId: "gpt-1", kind: "gpt", label: "PREVATE", enabled: true, isDefault: true, authStatus: "authenticated", runningWorkers: 1, configDir: null, usage: { checkedAt: 1, weekly: { usedPercent: 57 } } },
@@ -460,8 +460,16 @@ test("remote history validates the ranges and reads the sanitized core view with
   const account = "a".repeat(32);
   const res = await s.get(`${api}?from=1&to=2&account=${account}`);
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { accounts: [], account: null, series: [] });
-  assert.deepEqual(s.calls.filter(([channel]) => channel.startsWith("usage:")), [["usage:history-remote", [{ from: 1, to: 2, account }]]]);
+  assert.deepEqual(await res.json(), { accounts: [], account: null, accountIds: [], series: [] });
+  const another = "b".repeat(32);
+  assert.equal(await s.status(s.get(`${api}?from=1&to=2&accounts=${account},bad`)), 400);
+  assert.equal(await s.status(s.get(`${api}?from=1&to=2&accounts=${account},${another},${account}`)), 200);
+  assert.equal(await s.status(s.get(`${api}?from=1&to=2&accounts=`)), 200);
+  assert.deepEqual(s.calls.filter(([channel]) => channel.startsWith("usage:")), [
+    ["usage:history-remote", [{ from: 1, to: 2, account }]],
+    ["usage:history-remote", [{ from: 1, to: 2, account: undefined, accountIds: [account, another] }]],
+    ["usage:history-remote", [{ from: 1, to: 2, account: undefined, accountIds: [] }]],
+  ]);
 });
 
 test("remote ordering checks session and CSRF, validates input and returns order without native thread IDs", async (t) => {
