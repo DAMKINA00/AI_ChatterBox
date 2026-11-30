@@ -175,7 +175,7 @@ function createWindow() {
 }
 
 function registerUi(channels: string[], rpc: CoreRpc) {
-  const internal = new Set(["monitor:character-question", "monitor:meeting-start", "monitor:meeting-interrupt", "monitor:meeting-cancel", "monitor:meeting-snapshot", "monitor:meeting-submit", "attachment:info", "window:save", "files:resolve-link", "remote:chat-patch", "remote:project-patch", "remote:chat-delete", "remote:chat-fork", "remote:fork-anchor", "remote:attachment-remove", "remote:att-bytes", "remote:uploads", "remote:send"]);
+  const internal = new Set(["monitor:character-question", "monitor:meeting-start", "monitor:meeting-interrupt", "monitor:meeting-cancel", "monitor:meeting-snapshot", "monitor:meeting-submit", "attachment:info", "window:save", "files:resolve-link", "usage:history-remote", "remote:chat-patch", "remote:project-patch", "remote:chat-delete", "remote:chat-fork", "remote:fork-anchor", "remote:attachment-remove", "remote:att-bytes", "remote:uploads", "remote:send"]);
   const local = new Set(["theme:set"]);
   for (const channel of channels.filter(channel => !internal.has(channel) && !local.has(channel))) {
     ipcMain.handle(channel, async (_event, ...args) => {

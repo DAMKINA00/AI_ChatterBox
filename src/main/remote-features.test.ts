@@ -120,6 +120,7 @@ async function setup(t: { after(fn: () => unknown): void }) {
         claude: { fiveHour: null }, gemini: { weekly: { usedPercent: 1 } },
         accounts: { "gpt-9": { weekly: { usedPercent: 5 } } }, deepseek: { state: "ready", balances: [{ currency: "USD", total: "5.20", granted: "0", toppedUp: "5.20" }] },
       };
+      case "usage:history-remote": return { accounts: [], account: null, series: [] };
       case "cli-accounts:list": return [
         { accountId: "claude-1", kind: "claude", label: "C1", enabled: true, isDefault: true, authStatus: "authenticated", runningWorkers: 0, configDir: "C:\\Users\\x\\.claude", auth: { loggedIn: true, email: "me@example.com", checkedAt: 1 }, usage: { checkedAt: 1_800_000_000_000, weekly: { usedPercent: 29, resetsAt: 1_800_003_600 } } },
         { accountId: "gpt-1", kind: "gpt", label: "PREVATE", enabled: true, isDefault: true, authStatus: "authenticated", runningWorkers: 1, configDir: null, usage: { checkedAt: 1, weekly: { usedPercent: 57 } } },
@@ -162,7 +163,7 @@ async function setup(t: { after(fn: () => unknown): void }) {
   return { dir, root, remote, state, store, files, calls, hooks, get, post, status, up, login, hang, inFlight, setFree: (n: number) => { free = n; } };
 }
 
-const GETS = ["/api/search?q=a", "/api/models?agent=claude", "/api/projects", "/api/usage", "/api/aistudio/usage", "/api/attachments/50?chat=1"];
+const GETS = ["/api/search?q=a", "/api/models?agent=claude", "/api/projects", "/api/usage", "/api/usage/history", "/api/aistudio/usage", "/api/attachments/50?chat=1"];
 const POSTS = ["/api/chats", "/api/chats/1/fork", "/api/chats/1/update", "/api/chats/1/delete", "/api/chats/1/viewed", "/api/chats/1/pause", "/api/chats/1/resume",
   "/api/chats/1/dismiss-interrupted", "/api/chats/1/command", "/api/chats/1/attachments", "/api/chats/1/send", "/api/attachments/50/remove", "/api/projects", "/api/projects/9/update"];
 
@@ -448,6 +449,19 @@ test("#7 usage carries no emails or folders; refresh is rate limited; snapshots 
   const snap = await (await s.get("/api/chats/1")).json() as any;
   assert.deepEqual(Object.keys(snap.events[0].event.attachments[0]).sort(), ["id", "mime", "name", "size"]);
   assert.deepEqual(stripLocalPaths({ a: [{ id: 1, name: "n", mime: "m", size: 1, path: "C:\\x" }], path: "kept-not-attachment" }), { a: [{ id: 1, name: "n", mime: "m", size: 1 }], path: "kept-not-attachment" });
+});
+
+test("remote history validates the ranges and reads the sanitized core view without refreshing accounts", async (t) => {
+  const s = await setup(t);
+  const api = "/api/usage/history";
+  assert.equal(await s.status(s.get(api)), 400);
+  assert.equal(await s.status(s.get(`${api}?from=2&to=1`)), 400);
+  assert.equal(await s.status(s.get(`${api}?from=1&to=2&account=gpt-1`)), 400);
+  const account = "a".repeat(32);
+  const res = await s.get(`${api}?from=1&to=2&account=${account}`);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { accounts: [], account: null, series: [] });
+  assert.deepEqual(s.calls.filter(([channel]) => channel.startsWith("usage:")), [["usage:history-remote", [{ from: 1, to: 2, account }]]]);
 });
 
 test("remote ordering checks session and CSRF, validates input and returns order without native thread IDs", async (t) => {

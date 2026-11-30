@@ -168,6 +168,7 @@ export const REMOTE_API = {
   attachment: "/api/attachments/:id",               // GET file bytes, ?chat=<chatId> required (ownership check; 404 otherwise); an unsent upload also needs &uuid=
   attachmentRemove: "/api/attachments/:id/remove",  // POST RemoteAttachmentRemove → drops the record of an unsent remote upload, then collection deletes the file (later if locked)
   usage: "/api/usage",                              // GET ?refresh=0|1 (read-only, D5)
+  usageHistory: "/api/usage/history",
   cli: "/api/cli",                                  // GET RemoteCliResponse (read-only: installed + stored login state)
 } as const;
 export type RemoteApiPath = (typeof REMOTE_API)[keyof typeof REMOTE_API];

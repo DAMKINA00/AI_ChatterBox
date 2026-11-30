@@ -7,6 +7,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmdirSync
 import { dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
 import { DEFAULT_SETTINGS, type AgentKind, type AgentMetrics, type ApprovalMode, type AttachmentRef, type Chat, type ChatAgent, type CliAccountStatus, type CliInfo, type ModelOption, type Project, type UsageInfo } from "../shared/types";
 import { publicUsageError, publicUsageRow, usageGroups } from "../shared/usage-view";
+import { parseUsageHistoryQuery } from "../shared/usage-history";
 import type { PendingApproval } from "../shared/event-page";
 import {
   REMOTE_API, REMOTE_ATTACHMENT_TYPES, REMOTE_COMMANDS, REMOTE_EVENTS, REMOTE_FOLDER_NAME_PATTERN, REMOTE_LIMITS, REMOTE_NUMBER_SETTINGS,
@@ -221,6 +222,13 @@ export class RemoteFeatures {
       return true;
     }
     if (get && path === "/api/usage") { await this.usage(url, res, session); return true; }
+    if (get && path === "/api/usage/history") {
+      const query = parseUsageHistoryQuery({ from: Number(url.searchParams.get("from") ?? NaN),
+        to: Number(url.searchParams.get("to") ?? NaN), account: url.searchParams.get("account") ?? undefined });
+      if (!query) throw new HttpError(400, "조회 기간이나 계정을 확인해 주세요.");
+      this.ctx.send(res, 200, await this.ctx.call("usage:history-remote", [query]));
+      return true;
+    }
     if (get && path === REMOTE_API.cli) {
       // The state the app already knows (no CLI is run): installed + last login check. No path/version/error text.
       const list = await call("cli:info", [false]) as CliInfo[];

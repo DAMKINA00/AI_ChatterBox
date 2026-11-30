@@ -21,9 +21,12 @@ import { BoardroomMemory } from "./boardroom-memory";
 import { BoardroomHistory } from "./boardroom-history";
 import { CHARACTER_PROVIDERS, meetingRequestId, parseCharacterModels, parseMeetingRequest } from "../shared/character-meeting";
 import { parseCharacterAsk, type CharacterAnswer } from "../shared/usage-companion";
+import { parseUsageHistoryQuery } from "../shared/usage-history";
+import { startUsageSampling, UsageHistory } from "./usage-history";
 
 let store: Store;
 let runStats: RunStatsCache;
+let usageHistory: UsageHistory;
 let chats: ChatManager;
 let attachments: AttachmentStore;
 let orchestrator: Orchestrator;
@@ -269,6 +272,11 @@ function registerHandlers(rpc: CoreRpc) {
     if (wait === true) await refresh;
     return chats.usage();
   });
+  for (const channel of ["usage:history", "usage:history-remote"]) ipcMain.handle(channel, (_e, value: unknown) => {
+    const query = parseUsageHistoryQuery(value);
+    if (!query) throw new Error("조회 기간이나 계정을 확인해 주세요.");
+    return usageHistory.read(query, chats.cliAccounts().list(), chats.deepSeek().status().apiKeySet, channel === "usage:history-remote");
+  });
   ipcMain.handle("files:resolve-link", (_e, chatId: number, href: string) => {
     const chat = store.chat(chatId);
     const project = chat && store.project(chat.projectId);
@@ -284,6 +292,7 @@ export async function runCore(dataDir: string, pipe: string, token: string, test
   const socket = connect(pipe);
   const rpc = new CoreRpc(socket, token, true);
   let stopping = false;
+  let stopUsageSampling: (() => void) | undefined;
   let disposing: Promise<void> | undefined;
   const boot = (async () => {
     await rpc.ready;
@@ -292,6 +301,7 @@ export async function runCore(dataDir: string, pipe: string, token: string, test
     if (process.platform === "win32" && !test && !elevated) throw new Error("코어는 관리자 권한으로 실행해야 합니다.");
     store = new Store(join(dataDir, "chatterbox.db"));
     runStats = new RunStatsCache(store);
+    usageHistory = new UsageHistory(store);
     attachments = new AttachmentStore(join(dataDir, "attachments"), store);
     // Remote-upload collection at start and every 10 minutes (unref: never keeps the core alive).
     attachments.gcRemoteUploads();
@@ -302,7 +312,7 @@ export async function runCore(dataDir: string, pipe: string, token: string, test
       chat: chat => rpc.emit("chat:updated", chat),
       consult: consult => rpc.emit("consult:updated", consult),
       usage: usage => rpc.emit("usage", usage),
-    }, dataDir, join(import.meta.dirname, "bridge-mcp.js").replace(/app\.asar([\\/])/, "app.asar.unpacked$1"));
+    }, dataDir, join(import.meta.dirname, "bridge-mcp.js").replace(/app\.asar([\\/])/, "app.asar.unpacked$1"), usageHistory);
     orchestrator = new Orchestrator(chats);
     orchestrator.restoreQuestions();
     characterChat = new CharacterChat(chats, undefined, characterModels);
@@ -313,12 +323,14 @@ export async function runCore(dataDir: string, pipe: string, token: string, test
     });
     const channels = registerHandlers(rpc);
     await chats.start();
+    if (!test && !stopping) stopUsageSampling = startUsageSampling(() => stopping || preparingUpdate ? Promise.resolve() : chats.refreshUsage());
     orchestrator.startRecovery();
     return { channels, elevated, pid: process.pid, version: app.getVersion(), window: store.getSetting("window"), theme: store.getSetting("theme") ?? "dark", chats: store.listChats() };
   })();
   void boot.catch(() => undefined);
   const dispose = () => disposing ??= (async () => {
     stopping = true;
+    stopUsageSampling?.();
     orchestrator?.stopRecovery();
     await boot.catch(() => undefined);
     await Promise.all([characterChat?.dispose(), characterMeeting?.dispose()]);

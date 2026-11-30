@@ -43,6 +43,7 @@ import { findClaude, findCodex, findGrok, findGemini } from "./locate";
 import { GrokDriver, listGrokModels, readGrokAuth, readGrokUsage } from "./drivers/grok";
 import { readClaudeAuthDetail } from "./cli-auth";
 import { CLI_LOGIN_ARGS, CLI_LOGOUT_ARGS, CliAccounts, accountEnv, cliRemaining, priorityFailure, priorityFailureActive, priorityRecovered, prioritySkipReason, resolveAccountPolicy, sanitizePolicies, type PriorityEvidence, type PriorityFailure, type PriorityFailureReason } from "./cli-accounts";
+import type { UsageHistory } from "./usage-history";
 import { GeminiDriver } from "./drivers/gemini";
 import { listGeminiModels, clearGeminiModels } from "./drivers/gemini-protocol";
 import { readGeminiUsage } from "./drivers/gemini-usage";
@@ -134,6 +135,7 @@ export class ChatManager {
     readonly sink: Sink,
     readonly dataDir: string,
     readonly bridgeScript: string,
+    private readonly usageHistory?: UsageHistory,
   ) {
     this.attachments = new AttachmentStore(join(dataDir, "attachments"), store);
     this.tmpDir = join(dataDir, "tmp");
@@ -388,6 +390,11 @@ export class ChatManager {
       if (accounts[id]!.error === undefined) delete accounts[id]!.error;
       this.usageState = { ...this.usageState, accounts };
       this.cliAccounts().setUsage(id, next, partial);
+      if (!this.disposing && this.usageHistory && !next.error) {
+        const account = this.cliAccounts().get(id);
+        try { if (account) this.usageHistory.recordCli(account, next, Date.now()); }
+        catch { console.warn("Could not persist CLI usage history"); }
+      }
       // Live events report the present (startedAt = arrival); explicit reads pass when they began.
       // Only windows this response actually carries can prove recovery; cached ones may only veto it.
       const read = responseRemaining(next);
@@ -399,6 +406,10 @@ export class ChatManager {
       } else this.usageState = { ...this.usageState, [k]: next };
     }
     if (u.deepseek) this.usageState = { ...this.usageState, deepseek: u.deepseek };
+    if (!this.disposing && u.deepseek?.state === "ready") {
+      try { this.usageHistory?.recordDeepSeek(u.deepseek, u.deepseek.updatedAt ?? Date.now()); }
+      catch { console.warn("Could not persist DeepSeek balance history"); }
+    }
     // Remember the last values so the sidebar isn't empty on the next launch.
     if (!this.disposing) this.store.setSetting("usage", JSON.stringify(this.usageState));
     this.sink.usage(this.usageState);
@@ -475,9 +486,11 @@ export class ChatManager {
 
   /** Providers refresh independently, even when another CLI is missing. */
   refreshUsage(): Promise<void> {
+    if (this.usageRun) return this.usageRun;
     const run = this.refreshUsageOnce();
     this.usageRun = run;
-    void run.finally(() => { if (this.usageRun === run) this.usageRun = undefined; });
+    const clear = () => { if (this.usageRun === run) this.usageRun = undefined; };
+    void run.then(clear, clear);
     return run;
   }
   /** The usage read in flight; the startup login check waits for it instead of overlapping it. */

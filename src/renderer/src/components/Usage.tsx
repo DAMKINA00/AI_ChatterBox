@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ChevronRight, KeyRound, MessagesSquare, RotateCw, Settings, Smartphone, Terminal } from "lucide-react";
+import { ChartNoAxesCombined, ChevronRight, KeyRound, MessagesSquare, RotateCw, Settings, Smartphone, Terminal } from "lucide-react";
 import type { UsageDisplay } from "../../../shared/usage";
 import type { RemoteUsageAccount, RemoteUsageGroup } from "../../../shared/remote-web";
 
@@ -13,6 +13,7 @@ import { DeepSeekDialog } from "./DeepSeekDialog";
 import { DeepSeekBalance } from "./DeepSeekBalance";
 import { RemoteWebDialog } from "./RemoteWebDialog";
 import { CharacterModelsDialog } from "./CharacterModelsDialog";
+import { UsageHistoryDialog } from "./UsageHistoryDialog";
 import { isRemote, useMobile, useRemoteUsage } from "../lib/remote-mode";
 
 function resetText(ts?: number | null) {
@@ -84,6 +85,7 @@ function RemoteUsageBar() {
   const groups = useRemoteUsage(s => s.groups);
   const mobile = useMobile();
   const [refreshing, setRefreshing] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   useEffect(() => {
     const t = setInterval(() => void api.usage().then(usage => useStore.setState({ usage })).catch(() => undefined), 5 * 60 * 1000);
     return () => clearInterval(t);
@@ -92,17 +94,26 @@ function RemoteUsageBar() {
     <section className="space-y-1" data-testid="remote-usage" aria-label="남은 사용량 · 잔고">
       <div className={cn("flex items-center text-[11px] font-medium text-muted-foreground", mobile ? "justify-end" : "justify-between")}>
         {!mobile && <span>남은 사용량 · 잔고</span>}
+        <div className="flex items-center gap-0.5">
+        <HistoryButton onClick={() => setHistoryOpen(true)} mobile={mobile} />
         <button type="button" disabled={refreshing} aria-label="사용량·잔고 새로고침" title="PC 앱의 계정 사용량을 다시 조회 (1분에 한 번)" data-testid="usage-refresh" className={cn("rounded p-1 hover:bg-accent disabled:opacity-50", mobile && "grid size-11 place-items-center")} onClick={async () => {
           setRefreshing(true);
           try { useStore.setState({ usage: await api.usage(true) }); }
           catch (error) { useStore.getState().toast(errorMessage(error)); }
           finally { setRefreshing(false); }
         }}><RotateCw className={cn("size-3", refreshing && "animate-spin")} /></button>
+        </div>
       </div>
       {groups.map(group => <CliUsageBars key={group.kind} group={group} color={KIND_COLOR[group.kind]} />)}
       <DeepSeekBalance compact />
+      <UsageHistoryDialog open={historyOpen} onOpenChange={setHistoryOpen} />
     </section>
   );
+}
+
+function HistoryButton({ onClick, mobile }: { onClick: () => void; mobile?: boolean }) {
+  return <Button type="button" variant="ghost" size="icon-sm" className={cn("size-6 [&_svg]:size-3.5", mobile && "size-11")}
+    aria-label="계정별 사용량 기록" title="계정별 사용량 기록" data-testid="usage-history-open" onClick={onClick}><ChartNoAxesCombined /></Button>;
 }
 
 function DesktopUsageBar() {
@@ -111,6 +122,7 @@ function DesktopUsageBar() {
   const [remoteOpen, setRemoteOpen] = useState(false);
   const [characterModelsOpen, setCharacterModelsOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const usage = useStore((s) => s.usage);
   const cliAccounts = useStore((s) => s.cliAccounts);
   useEffect(() => {
@@ -123,6 +135,7 @@ function DesktopUsageBar() {
       <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
         <span>남은 사용량 · 잔고</span>
         <div className="flex items-center gap-0.5">
+          <HistoryButton onClick={() => setHistoryOpen(true)} />
           <button type="button" disabled={refreshing} aria-label="사용량·잔고 새로고침" title="연결된 계정의 사용량과 API 잔고 다시 조회" data-testid="usage-refresh" className="rounded p-1 hover:bg-accent disabled:opacity-50" onClick={async () => {
             setRefreshing(true);
             try {
@@ -162,7 +175,9 @@ function DesktopUsageBar() {
                 <ChevronRight className="!size-3.5 opacity-40 group-data-[highlighted]:opacity-100" />
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuLabel className="px-3">사용 기록</DropdownMenuLabel>
+              <DropdownMenuItem onSelect={() => setHistoryOpen(true)} className="gap-3 rounded-lg px-3 py-2.5">
+                <ChartNoAxesCombined className="!text-primary" /> 계정별 사용량 기록
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -173,6 +188,7 @@ function DesktopUsageBar() {
       <DeepSeekDialog open={deepseekOpen} onOpenChange={setDeepseekOpen} />
       <CharacterModelsDialog open={characterModelsOpen} onOpenChange={setCharacterModelsOpen} />
       <RemoteWebDialog open={remoteOpen} onOpenChange={setRemoteOpen} />
+      <UsageHistoryDialog open={historyOpen} onOpenChange={setHistoryOpen} />
     </div>
   );
 }

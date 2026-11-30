@@ -69,6 +69,7 @@ const api: ChatterBoxApi = {
   getTheme: () => ipcRenderer.invoke("theme:get"),
   setTheme: (theme) => ipcRenderer.invoke("theme:set", theme),
   usage: (wait?: boolean) => ipcRenderer.invoke("usage:get", wait),
+  usageHistory: query => ipcRenderer.invoke("usage:history", query),
   openPath: (p) => ipcRenderer.invoke("shell:openPath", p),
   previewImage: (chatId, href) => ipcRenderer.invoke("artifacts:previewImage", chatId, href),
   linkAction: (chatId, href, action) => ipcRenderer.invoke("shell:link", chatId, href, action),

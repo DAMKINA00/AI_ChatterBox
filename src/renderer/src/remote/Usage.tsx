@@ -1,12 +1,13 @@
 // Read-only usage sheet (D5): the desktop usage panel's view of ChatterBox's accounts, API balance and AI Studio request log.
 import { useCallback, useEffect, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { ChartNoAxesCombined, RefreshCw } from "lucide-react";
 import type { DeepSeekBalance } from "../../../shared/deepseek";
 import { REMOTE_LIMITS, type RemoteUsageAccount, type RemoteUsageResponse } from "../../../shared/remote-web";
 import { deepSeekBalanceText } from "../../../shared/usage-view";
 import { cn } from "../lib/utils";
 import { AuthError, request, url } from "./api";
 import { Btn, ErrorLine, errorText, Modal } from "./ui";
+import { UsageHistoryDialog } from "../components/UsageHistoryDialog";
 
 const AUTH_LABEL = { authenticated: "로그인됨", required: "로그인 필요", unknown: "확인 안 됨" } as const;
 const time = (at: number) => new Date(at < 1e12 ? at * 1000 : at).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -35,6 +36,7 @@ export function UsageSheet({ onClose, onAuthError }: { onClose: () => void; onAu
   const [data, setData] = useState<RemoteUsageResponse>();
   const [error, setError] = useState<string>();
   const [pending, setPending] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const load = useCallback(async (refresh: boolean) => {
     setPending(true);
     setError(undefined);
@@ -43,12 +45,14 @@ export function UsageSheet({ onClose, onAuthError }: { onClose: () => void; onAu
     finally { setPending(false); }
   }, [onAuthError]);
   useEffect(() => { void load(false); }, [load]);
+  if (historyOpen) return <UsageHistoryDialog open={historyOpen} onOpenChange={setHistoryOpen} />;
   return (
     <Modal title="사용량" onClose={onClose} wide>
       <div className="grid gap-5">
         <div className="flex items-center gap-2">
           <p className="flex-1 text-[12px] text-muted-foreground">데스크톱 앱에 연결된 계정 그대로입니다(읽기 전용). 새로 고침은 {REMOTE_LIMITS.usageRefreshSeconds}초에 한 번 할 수 있습니다.</p>
           <Btn variant="outline" disabled={pending} onClick={() => void load(true)}><RefreshCw className={cn(pending && "animate-spin")} /> 새로 고침</Btn>
+          <Btn variant="outline" onClick={() => setHistoryOpen(true)}><ChartNoAxesCombined /> 사용량 기록</Btn>
         </div>
         <ErrorLine error={error} />
         {data && <section className="grid gap-3" aria-label="남은 사용량 · 잔고">

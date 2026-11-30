@@ -5,6 +5,7 @@ import type { DeepSeekAction, DeepSeekBalance, DeepSeekInput, DeepSeekStatus } f
 import type { RemoteWebAction, RemoteWebInput, RemoteWebStatus } from "./remote-web";
 import type { EventPage, PendingApproval } from "./event-page";
 import type { RunStats } from "./run-stats";
+import type { UsageHistoryQuery, UsageHistoryResult } from "./usage-history";
 
 /** Rows of the run statistics panel (see renderer/src/lib/run-stats-view.ts). */
 export interface RunStatsRows { total: RunStats; roles: { key: string; label: string; stats: RunStats }[]; consults: { key: string; label: string; stats: RunStats }[] }
@@ -659,6 +660,7 @@ export interface ChatterBoxApi {
   getTheme(): Promise<Theme>;
   setTheme(theme: Theme): Promise<void>;
   usage(wait?: boolean): Promise<UsageInfo>;
+  usageHistory(query: UsageHistoryQuery): Promise<UsageHistoryResult>;
   openPath(path: string): Promise<void>;
   previewImage(chatId: number, href: string): Promise<AttachmentRef | null>;
   linkAction(chatId: number, href: string, action: "open" | "reveal" | "save"): Promise<{ canceled?: boolean; path?: string }>;
