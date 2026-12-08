@@ -88,6 +88,7 @@ try {
   await canvas.hover({ position: { x: canvasBox.width - 20, y: 100 } });
   await tooltip.getByText("123.4% · $12.34", { exact: true }).waitFor();
   await tooltip.getByText("33%", { exact: true }).waitFor();
+  assert.notEqual(await tooltip.evaluate(el => getComputedStyle(el).backgroundColor), "rgba(0, 0, 0, 0)");
   const tooltipBox = await tooltip.boundingBox();
   assert.ok(tooltipBox.x >= canvasBox.x && tooltipBox.x + tooltipBox.width <= canvasBox.x + canvasBox.width);
   await chart.screenshot({ path: join(root, "hover-readings.png") });

@@ -316,7 +316,7 @@ function HistoryChart({ series, styles, currency, from, to, controls }: {
     {cursor !== undefined && width > 0 && <div className="pointer-events-none absolute border-l border-dashed border-muted-foreground/70"
       style={{ left: cursorX, top: padding.top, bottom: padding.bottom }} aria-hidden />}
     {hoverReadings.length > 0 && tooltipWidth > 0 && <div role="tooltip" data-testid="usage-history-tooltip"
-      className="pointer-events-none absolute z-10 rounded-md border bg-popover px-2.5 py-2 text-[11px] leading-[18px] text-popover-foreground shadow-lg"
+      className="pointer-events-none absolute z-10 rounded-md border bg-card px-2.5 py-2 text-[11px] leading-[18px] text-foreground shadow-lg"
       style={{ left: tooltipLeft, top: padding.top + 8, width: tooltipWidth }}>
       <div className="mb-1 truncate text-muted-foreground">{cursorTime}</div>
       {hoverReadings.slice(0, MAX_HOVER_ROWS).map(({ series: s, point }) => <div key={seriesKey(s)} className="flex items-center gap-1.5">
