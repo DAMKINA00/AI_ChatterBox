@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CalendarDays, ChartNoAxesCombined, Loader2, RotateCw } from "lucide-react";
 import { USAGE_HISTORY_DAY, USAGE_HISTORY_INTERVAL, type UsageHistoryAccount, type UsageHistoryMetric, type UsageHistoryQuery, type UsageHistoryResult,
   type UsageHistorySeries } from "../../../shared/usage-history";
@@ -20,10 +20,13 @@ const REFERENCE_USD = 10;
 const TIME = new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short" });
 const NUMBER = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 4 });
 const padding = { left: 54, right: 18, top: 18, bottom: 34 };
+const MAX_HOVER_ROWS = 12;
 const byBucket = (at: number) => Math.floor(at / USAGE_HISTORY_INTERVAL);
+const hasGap = (before: number, after: number) => byBucket(after) - byBucket(before) > 1;
 const percent = (value: number) => `${NUMBER.format(value)}%`;
 const dollars = (value: number) => `$${NUMBER.format(value)}`;
 const plotValue = (metric: UsageHistoryMetric, value: number) => metric === "USD" ? value / REFERENCE_USD * 100 : value;
+const displayValue = (metric: UsageHistoryMetric, value: number) => metric === "CNY" ? `${NUMBER.format(value)} CNY` : percent(plotValue(metric, value));
 
 function accountStyles(accounts: UsageHistoryAccount[]) {
   const titles = accounts.map(a => `${WORKER_KIND_LABEL[a.kind]} · ${a.label}${a.archived ? " · 과거 연결" : ""}`);
@@ -136,22 +139,22 @@ export function UsageHistoryDialog({ open, onOpenChange }: { open: boolean; onOp
             })}
           </div>
         </fieldset>
-        <div className="min-w-0">
-          {!query ? <div role="alert" className="text-[13px] text-destructive">시작 날짜와 종료 날짜를 확인해 주세요.</div>
-            : error ? <div role="alert" className="rounded-lg border border-destructive/30 p-4 text-[13px] text-destructive">{error}</div>
-            : busy ? <div className="grid min-h-56 place-items-center rounded-lg border text-muted-foreground" role="status"><Loader2 className="size-5 animate-spin" aria-label="기록 조회 중" /></div>
-            : !series.length ? <div className="grid min-h-56 place-content-center justify-items-center gap-1 rounded-lg border bg-background px-5 text-center" data-testid="usage-history-empty">
-              <ChartNoAxesCombined className="mb-1 size-7 text-muted-foreground" />
-              <p className="text-[14px] font-medium">{selected.length ? "이 기간에 기록된 사용량이 없습니다." : "비교할 계정을 선택해 주세요."}</p>
-              {selected.length > 0 && <p className="text-[12px] text-muted-foreground">앱이 실행 중일 때 연결된 계정의 조회값이 쌓입니다.</p>}
-            </div> : <div className="min-w-0 space-y-2" aria-busy={busy}>
-              {cny.length > 0 && comparison.length > 0 && <div className="flex gap-1" role="group" aria-label="그래프 단위">
-                <Button type="button" variant={showCny ? "outline" : "default"} size="xs" aria-pressed={!showCny} onClick={() => setViewCny(false)}>잔여량 비교</Button>
-                <Button type="button" variant={showCny ? "default" : "outline"} size="xs" aria-pressed={showCny} onClick={() => setViewCny(true)}>CNY 잔고</Button>
-              </div>}
-              <HistoryChart series={series} styles={styles} currency={showCny} from={query.from} to={Math.min(query.to, now + 1)} />
-              {latest !== undefined && <p className="text-right text-[11px] text-muted-foreground">마지막 기록 {TIME.format(latest)}</p>}
-            </div>}
+        <div className="min-w-0 space-y-2" aria-busy={busy}>
+          <div className="h-[500px] min-w-0 sm:h-[562px]">
+            {!query ? <div role="alert" className="text-[13px] text-destructive">시작 날짜와 종료 날짜를 확인해 주세요.</div>
+              : error ? <div role="alert" className="rounded-lg border border-destructive/30 p-4 text-[13px] text-destructive">{error}</div>
+              : busy ? <div className="grid h-full place-items-center rounded-xl border bg-background text-muted-foreground" role="status"><Loader2 className="size-5 animate-spin" aria-label="기록 조회 중" /></div>
+              : !series.length ? <div className="grid h-full place-content-center justify-items-center gap-1 rounded-xl border bg-background px-5 text-center" data-testid="usage-history-empty">
+                <ChartNoAxesCombined className="mb-1 size-7 text-muted-foreground" />
+                <p className="text-[14px] font-medium">{selected.length ? "이 기간에 기록된 사용량이 없습니다." : "비교할 계정을 선택해 주세요."}</p>
+                {selected.length > 0 && <p className="text-[12px] text-muted-foreground">앱이 실행 중일 때 연결된 계정의 조회값이 쌓입니다.</p>}
+              </div> : <HistoryChart series={series} styles={styles} currency={showCny} from={query.from} to={Math.min(query.to, now + 1)}
+                controls={cny.length > 0 && comparison.length > 0 ? <div className="flex shrink-0 gap-1" role="group" aria-label="그래프 단위">
+                  <Button type="button" variant={showCny ? "outline" : "default"} size="xs" aria-pressed={!showCny} onClick={() => setViewCny(false)}>잔여량 비교</Button>
+                  <Button type="button" variant={showCny ? "default" : "outline"} size="xs" aria-pressed={showCny} onClick={() => setViewCny(true)}>CNY 잔고</Button>
+                </div> : undefined} />}
+          </div>
+          <p className="h-4 text-right text-[11px] text-muted-foreground">{query && !busy && !error && latest !== undefined && `마지막 기록 ${TIME.format(latest)}`}</p>
         </div>
       </div>
     </DialogContent>
@@ -177,8 +180,8 @@ function nearest(values: number[], target: number) {
 
 const seriesKey = ({ accountId, metric }: UsageHistorySeries) => `${accountId}:${metric}`;
 
-function HistoryChart({ series, styles, currency, from, to }: {
-  series: UsageHistorySeries[]; styles: ReadonlyMap<string, AccountStyle>; currency: boolean; from: number; to: number;
+function HistoryChart({ series, styles, currency, from, to, controls }: {
+  series: UsageHistorySeries[]; styles: ReadonlyMap<string, AccountStyle>; currency: boolean; from: number; to: number; controls?: ReactNode;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [width, setWidth] = useState(0);
@@ -198,6 +201,13 @@ function HistoryChart({ series, styles, currency, from, to }: {
   const range = Math.max(1, to - from);
   const plotWidth = Math.max(1, width - padding.left - padding.right);
   const x = (timestamp: number) => padding.left + (timestamp - from) * plotWidth / range;
+  const cursorX = x(at);
+  const cursorTime = TIME.format(at);
+  const readings = series.map(s => ({ series: s, point: groups.get(seriesKey(s))?.get(byBucket(at)) }));
+  const hoverReadings = cursor === undefined ? [] : readings.flatMap(({ series: s, point }) => point ? [{ series: s, point }] : []);
+  const tooltipWidth = Math.min(274, Math.max(0, width - 16));
+  const tooltipLeft = cursorX + tooltipWidth + 18 <= width
+    ? cursorX + 10 : Math.max(8, cursorX - tooltipWidth - 10);
 
   useEffect(() => {
     const el = canvas.current;
@@ -270,13 +280,26 @@ function HistoryChart({ series, styles, currency, from, to }: {
       ctx.beginPath();
       points.forEach((point, i) => {
         const px = x(point.at), py = y(plotValue(metric, point.value));
-        if (i && byBucket(point.at) - byBucket(points[i - 1].at) <= 1) ctx.lineTo(px, py);
+        if (i && !hasGap(points[i - 1].at, point.at)) ctx.lineTo(px, py);
         else ctx.moveTo(px, py);
       });
       ctx.stroke();
+      ctx.save();
+      ctx.globalAlpha = 0.65;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath();
+      for (let i = 1; i < points.length; i++) {
+        const before = points[i - 1], after = points[i];
+        if (!hasGap(before.at, after.at)) continue;
+        ctx.moveTo(x(before.at), y(plotValue(metric, before.value)));
+        ctx.lineTo(x(after.at), y(plotValue(metric, after.value)));
+      }
+      ctx.stroke();
+      ctx.restore();
       points.forEach((point, i) => {
-        const isolated = (i === 0 || byBucket(point.at) - byBucket(points[i - 1].at) > 1)
-          && (i === points.length - 1 || byBucket(points[i + 1].at) - byBucket(point.at) > 1);
+        const isolated = (i === 0 || hasGap(points[i - 1].at, point.at))
+          && (i === points.length - 1 || hasGap(point.at, points[i + 1].at));
         if (!isolated) return;
         ctx.beginPath(); ctx.arc(x(point.at), y(plotValue(metric, point.value)), 2.7, 0, 2 * Math.PI); ctx.fill();
       });
@@ -284,33 +307,45 @@ function HistoryChart({ series, styles, currency, from, to }: {
     ctx.restore();
   }, [width, dark, series, styles, currency, from, range, plotWidth]);
 
-  return <div className="min-w-0 rounded-xl border bg-background px-3 pt-2.5" data-testid="usage-history-chart">
-    <div className="flex items-center justify-between gap-3 px-1 text-[12px]">
-      <span className="font-semibold">{currency ? "CNY 잔고" : "잔여량 비교"}</span>
-      <time className="text-muted-foreground" dateTime={new Date(at).toISOString()}>{TIME.format(at)}</time>
+  return <div className="flex h-full min-w-0 flex-col rounded-xl border bg-background px-3 pt-2.5" data-testid="usage-history-chart">
+    <div className="flex h-7 shrink-0 items-center justify-between gap-2 px-1 text-[12px]">
+      {controls ?? <span className="shrink-0 font-semibold">{currency ? "CNY 잔고" : "잔여량 비교"}</span>}
+      <time className="min-w-0 truncate text-muted-foreground" dateTime={new Date(at).toISOString()} title={cursorTime}>{cursorTime}</time>
     </div>
-    <div className="relative">
+    <div className="relative shrink-0">
     {cursor !== undefined && width > 0 && <div className="pointer-events-none absolute border-l border-dashed border-muted-foreground/70"
-      style={{ left: x(at), top: padding.top, bottom: padding.bottom }} aria-hidden />}
+      style={{ left: cursorX, top: padding.top, bottom: padding.bottom }} aria-hidden />}
+    {hoverReadings.length > 0 && tooltipWidth > 0 && <div role="tooltip" data-testid="usage-history-tooltip"
+      className="pointer-events-none absolute z-10 rounded-md border bg-popover px-2.5 py-2 text-[11px] leading-[18px] text-popover-foreground shadow-lg"
+      style={{ left: tooltipLeft, top: padding.top + 8, width: tooltipWidth }}>
+      <div className="mb-1 truncate text-muted-foreground">{cursorTime}</div>
+      {hoverReadings.slice(0, MAX_HOVER_ROWS).map(({ series: s, point }) => <div key={seriesKey(s)} className="flex items-center gap-1.5">
+        <span className={cn("w-2.5 shrink-0 border-t-2", s.metric === "monthly" && "border-dashed")}
+          style={{ borderColor: (styles.get(s.accountId)?.color ?? COLORS[0])[dark ? 1 : 0] }} aria-hidden />
+        <span className="min-w-0 flex-1 truncate">{styles.get(s.accountId)?.title ?? LABEL[s.metric]}</span>
+        {(s.metric === "weekly" || s.metric === "monthly") && <span className="shrink-0 text-muted-foreground">{s.metric === "weekly" ? "주간" : "월간"}</span>}
+        <strong className="shrink-0 tabular-nums">{displayValue(s.metric, point.value)}{s.metric === "USD" && ` · ${dollars(point.value)}`}</strong>
+      </div>)}
+      {hoverReadings.length > MAX_HOVER_ROWS && <p className="mt-1 text-muted-foreground">외 {hoverReadings.length - MAX_HOVER_ROWS}개 · 아래 범례에서 확인</p>}
+    </div>}
     <canvas ref={canvas} className={cn("block h-[342px] w-full rounded outline-none focus-visible:ring-1 focus-visible:ring-primary", times.length > 1 && "cursor-crosshair")}
-      tabIndex={0} aria-label="잔여 사용량 그래프. 방향키로 기록 시점을 이동할 수 있습니다."
+      tabIndex={0} aria-label="잔여 사용량 그래프. 가는 점선은 기록이 없는 구간입니다. 방향키로 기록 시점을 이동할 수 있습니다."
       onPointerMove={e => {
         const local = e.clientX - e.currentTarget.getBoundingClientRect().left;
         setCursor(nearest(times, from + (local - padding.left) * range / plotWidth));
-      }} onPointerLeave={() => setCursor(undefined)}
+      }} onPointerLeave={() => setCursor(undefined)} onBlur={() => setCursor(undefined)}
       onKeyDown={e => {
         if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
         e.preventDefault();
         setCursor(index => Math.max(0, Math.min(times.length - 1, (index ?? times.length - 1) + (e.key === "ArrowLeft" ? -1 : 1))));
       }} />
     </div>
-    <div className="grid max-h-48 min-h-10 gap-1.5 overflow-y-auto border-t py-2.5 text-[12px] sm:grid-cols-2 xl:grid-cols-3" aria-label="그래프 범례" data-testid="usage-history-values">
-      {series.map(s => {
+    <div className="grid min-h-0 flex-1 content-start gap-1.5 overflow-y-auto overscroll-contain border-t py-2.5 text-[12px] sm:grid-cols-2 lg:grid-cols-3" aria-label="그래프 범례" data-testid="usage-history-values">
+      {readings.map(({ series: s, point }) => {
         const { accountId, metric } = s;
         const style = styles.get(accountId);
         const key = seriesKey(s);
-        const point = groups.get(key)?.get(byBucket(at));
-        const value = point ? currency ? `${NUMBER.format(point.value)} CNY` : percent(plotValue(metric, point.value)) : "—";
+        const value = point ? displayValue(metric, point.value) : "—";
         return <div key={key} className="min-w-0 rounded-md bg-muted/45 px-2 py-1.5 tabular-nums" data-testid="usage-history-legend" data-metric={metric}
           title={point?.resetAt ? `초기화 ${TIME.format(point.resetAt)}` : undefined}>
           <div className="flex min-w-0 items-center gap-1.5">

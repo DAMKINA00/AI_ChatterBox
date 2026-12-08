@@ -235,8 +235,8 @@ export async function startFixture(staticDir: string, password: string) {
         case "chats:runStats": return { total: { eventCount: EVENTS.length }, roles: [], consults: [] };
         case "models:list": return MODELS[args[0] as string] ?? [];
         case "cli:info": return [
-          { agent: "claude", path: "C:\\fixture\\claude.exe", authStatus: "authenticated" }, { agent: "codex", path: "C:\\fixture\\codex.exe", authStatus: "authenticated" },
-          { agent: "gemini", path: "C:\\fixture\\agy.exe", authStatus: "authenticated" }, { agent: "grok", path: "C:\\fixture\\grok.exe", authStatus: "authenticated" },
+          { agent: "claude", path: "C:\\fixture\\claude.exe", authStatus: "unknown" }, { agent: "codex", path: "C:\\fixture\\codex.exe", authStatus: "authenticated" },
+          { agent: "gemini", path: "C:\\fixture\\agy.exe", authStatus: "authenticated" }, { agent: "grok", path: "C:\\fixture\\grok.exe", authStatus: "required" },
           { agent: "deepseek", path: "api", authStatus: "authenticated" },
         ];
         case "usage:get": return { deepseek: { state: "ready", balances: [{ currency: "USD", total: "5.21", granted: "0", toppedUp: "5.21" }], updatedAt: NOW } };

@@ -77,7 +77,9 @@ try {
     // The header renders before the stream and history arrive; check the loaded chat, not a timer.
     await page.waitForSelector('[data-testid="plan-panel"]', { timeout: 15_000 });
     check("desktop: chat header with master and agent model pickers", (await page.locator('[data-testid="chat-header-master-row"]').count()) === 1 && (await page.locator('[data-testid="chat-header-agents-row"] [data-testid="provider-controls"]').count()) === 5);
-    check("desktop: providers not shown as missing (CLI state from /api/cli)", (await page.locator('[data-testid="provider-controls"][data-state="inactive"]').count()) === 0);
+    check("desktop web: CLI states still reach the master and agent controls", (await page.locator('[data-testid="orch-badge"][data-state="inactive"]').count()) === 1
+      && (await page.locator('[data-testid="provider-controls"][data-state="inactive"]').count()) === 2);
+    check("desktop web: no host login-check buttons", (await page.getByRole("button", { name: /로그인 상태 다시 확인/ }).count()) === 0);
     check("desktop: finished workers do not appear above the composer", (await page.getByTestId("running-workers").count()) === 0);
     check("desktop: checklist with 4 steps", (await page.getByText("NAS Caddy를 새 IP·새 인증서로 변경").count()) >= 1);
     check("desktop: the current checklist and review summary are visible", await page.getByTestId("plan-panel").isVisible()
@@ -187,6 +189,7 @@ try {
 
     await page.click('[data-testid="mobile-controls-toggle"]');
     await page.waitForSelector('[data-testid="chat-header-master-row"]');
+    check("phone web: no host login-check buttons", (await page.getByRole("button", { name: /로그인 상태 다시 확인/ }).count()) === 0);
     check("phone: controls sheet opens; still no horizontal scroll", await noHorizontalScroll(page));
     const controlSizes = await page.locator('[data-testid="chat-header-master-row"] button, [data-testid="chat-header-agents-row"] button')
       .evaluateAll(els => els.map(el => el.getBoundingClientRect().height));

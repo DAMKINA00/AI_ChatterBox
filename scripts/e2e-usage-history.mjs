@@ -41,6 +41,25 @@ try {
   const balance = accounts.getByRole("checkbox", { name: /그래프 API/ });
   const chart = dialog.getByTestId("usage-history-chart");
   const values = dialog.getByTestId("usage-history-values");
+  const canvas = chart.locator("canvas");
+  const tooltip = chart.getByTestId("usage-history-tooltip");
+  const layout = () => Promise.all([dialog.boundingBox(), canvas.boundingBox(), values.boundingBox()]);
+  await page.evaluate(() => {
+    const proto = CanvasRenderingContext2D.prototype;
+    const { moveTo, lineTo } = proto;
+    const starts = new WeakMap();
+    window.usageGapSegments = [];
+    proto.moveTo = function (x, y) {
+      starts.set(this, [x, y]);
+      moveTo.call(this, x, y);
+    };
+    proto.lineTo = function (x, y) {
+      if (this.lineWidth === 1 && this.getLineDash().join(",") === "2,3" && this.canvas.closest('[data-testid="usage-history-chart"]')) {
+        window.usageGapSegments.push({ start: starts.get(this), end: [x, y], width: this.canvas.clientWidth });
+      }
+      lineTo.call(this, x, y);
+    };
+  });
   await accounts.getByRole("checkbox", { checked: true }).uncheck();
   await dialog.getByText("비교할 계정을 선택해 주세요.", { exact: true }).waitFor();
   await first.check();
@@ -51,6 +70,7 @@ try {
   await page.waitForFunction(() => (document.querySelector('[data-testid="usage-history-chart"] canvas')?.width ?? 0) > 300);
   assert.ok((await dialog.boundingBox()).width > 1080);
   assert.ok((await accounts.boundingBox()).width >= 260);
+  const singleLayout = await layout();
   await second.check();
   await values.getByText("33%", { exact: true }).waitFor();
   await values.getByText("64%", { exact: true }).waitFor();
@@ -61,22 +81,37 @@ try {
   await values.getByText("$12.34", { exact: true }).waitFor();
   await values.getByText("100% = $10", { exact: true }).waitFor();
   assert.equal(await values.getByText("64%", { exact: true }).count(), 1);
+  assert.deepEqual(await layout(), singleLayout, "adding legend rows and CNY controls keeps the chart layout fixed");
   await dialog.screenshot({ path: join(root, "comparison.png") });
 
-  const canvas = chart.locator("canvas");
+  const canvasBox = await canvas.boundingBox();
+  await canvas.hover({ position: { x: canvasBox.width - 20, y: 100 } });
+  await tooltip.getByText("123.4% · $12.34", { exact: true }).waitFor();
+  await tooltip.getByText("33%", { exact: true }).waitFor();
+  const tooltipBox = await tooltip.boundingBox();
+  assert.ok(tooltipBox.x >= canvasBox.x && tooltipBox.x + tooltipBox.width <= canvasBox.x + canvasBox.width);
+  await chart.screenshot({ path: join(root, "hover-readings.png") });
+  await accounts.getByText("비교할 계정", { exact: true }).hover();
+  await tooltip.waitFor({ state: "detached" });
   await canvas.press("ArrowLeft");
   await values.getByText("75%", { exact: true }).waitFor();
   await values.getByText("51.25%", { exact: true }).waitFor();
   await values.getByText("$5.125", { exact: true }).waitFor();
+  await tooltip.getByText("51.25% · $5.125", { exact: true }).waitFor();
+  assert.equal(await tooltip.getByText("33%", { exact: true }).count(), 0, "a missing reading stays absent");
   await canvas.press("ArrowLeft");
   await canvas.press("ArrowLeft");
   await values.getByText("82%", { exact: true }).waitFor();
   await dialog.getByRole("button", { name: "최근 30일", exact: true }).click();
   await values.getByText("64%", { exact: true }).waitFor();
+  await page.waitForFunction(() => window.usageGapSegments.some(({ start, end, width }) => end[0] - start[0] > 0.35 * width && end[1] < start[1]));
   await canvas.press("ArrowLeft");
   await canvas.press("ArrowLeft");
   await canvas.press("ArrowLeft");
   await values.getByText("19%", { exact: true }).waitFor();
+  await tooltip.getByText("19%", { exact: true }).waitFor();
+  await first.focus();
+  await tooltip.waitFor({ state: "detached" });
 
   await dialog.getByRole("button", { name: "날짜 지정" }).click();
   await dialog.getByLabel("시작 날짜").fill("2020-01-03");
@@ -97,5 +132,5 @@ try {
   await page.setViewportSize({ width: 420, height: 760 });
   const mobile = await dialog.boundingBox();
   assert.ok(mobile.x >= 0 && mobile.x + mobile.width <= 420 && mobile.height < 760);
-  console.log("PASS multiple account checkboxes, distinct colors, larger layout, USD normalization, period filters and CNY balances");
+  console.log("PASS stable layout, missing-data connectors, hover readings, account colors, filters, USD and CNY balances");
 } finally { await app.close(); }
