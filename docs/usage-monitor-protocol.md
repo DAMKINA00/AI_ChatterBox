@@ -40,7 +40,8 @@ ChatterBox는 AI 사용량 모니터(`AIUsageMonitor.exe --hosted`)를 자식 �
   "groups":[
     {"kind":"gpt","name":"지피티","accounts":[
       {"accountId":"gpt-1","kind":"gpt","label":"PREVATE","enabled":true,"isDefault":true,
-       "authStatus":"authenticated","runningWorkers":0,
+       "authStatus":"authenticated","runningWorkers":2,
+       "runningRoles":[{"id":"14:orch","master":true},{"id":"14:w1","master":false}],
        "display":{"window":"주간","remaining":43,"resetsAt":1794700000,"warn":false},
        "checkedAt":1794484540000,
        "windows":{"fiveHour":{"usedPercent":12,"resetsAt":1794490000},"weekly":{"usedPercent":57,"resetsAt":1794700000}}}
@@ -51,6 +52,7 @@ ChatterBox는 AI 사용량 모니터(`AIUsageMonitor.exe --hosted`)를 자식 �
 - `groups`는 `src/shared/usage-view.ts`의 `usageGroups(cli-accounts:list, usage)` 결과입니다. 데스크톱 사용량 패널과 원격 웹 사용량 창이 쓰는 것과 같은 데이터입니다.
 - 순서는 계정 저장소 순서이고, 모니터는 각 서비스의 첫 계정을 그 서비스 카드의 주 계정으로 씁니다.
 - `enabled: false`는 ChatterBox에서 배정 제외된 계정입니다. 흐리게 표시하고 사용량 알림에서 뺍니다.
+- `runningWorkers`는 마스터를 포함한 현재 실행 수입니다. 선택적인 `runningRoles`는 표시할 역할을 계정당 최대 다섯 개 제공합니다. 같은 역할은 계정 이동 중에도 같은 `id`를 사용합니다.
 - `checkedAt`은 그 계정 값의 조회 시각(ms)입니다. 15분보다 오래되면 모니터가 "오래됨"으로 흐리게 표시하고, 그 값으로는 사용량 알림을 보내지 않습니다. 조회 시각이 없거나 1분 넘게 미래인 값도 알림에 쓰지 않습니다.
 - 사용량 알림의 "이미 알림" 기록은 계정 id(`chatterbox:gpt-2`)로 남깁니다. 라벨은 알림 문구에만 씁니다. 그래서 라벨이 같은 두 계정도 각각 알림을 받고, 이름을 바꿔도 같은 주기에 다시 알리지 않습니다.
 - 모니터가 표시하는 창은 ChatterBox와 같은 규칙으로 고릅니다(`shared/usage.ts`의 `pickUsage`).
@@ -63,6 +65,7 @@ ChatterBox는 AI 사용량 모니터(`AIUsageMonitor.exe --hosted`)를 자식 �
 **보내는 시점(push):**
 - 모니터가 시작해 첫 `state`를 보낸 직후(현재 스냅샷)
 - 코어의 사용량 갱신 이벤트마다
+- 모니터 실행 중 활성 역할이 시작·완료되거나 계정을 바꿀 때. 상태만 읽으며 사용량을 새로 조회하지 않습니다.
 - CLI 계정 추가·이름 변경·배정 제외·로그인·로그아웃·삭제 직후
 - 짧은 간격의 여러 변경은 하나로 합쳐 보냅니다(300ms).
 - 보내기 때문에 사용량을 다시 조회하지는 않습니다.

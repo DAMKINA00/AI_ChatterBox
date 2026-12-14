@@ -614,8 +614,12 @@ export class ChatManager {
   }
 
   private cliStatus(account: ReturnType<CliAccounts["list"]>[number]): CliAccountStatus {
-    let runningWorkers = this.accountJudges.get(account.accountId) ?? 0;
-    for (const slot of this.live.values()) for (const l of Object.values(slot)) if (l?.accountId === account.accountId && l.driver.running) runningWorkers++;
+    const judges = this.accountJudges.get(account.accountId) ?? 0;
+    const runningRoles: NonNullable<CliAccountStatus["runningRoles"]> = [];
+    for (const [chatId, slot] of this.live) for (const [role, live] of Object.entries(slot)) {
+      if (live?.accountId === account.accountId && live.driver.running) runningRoles.push({ id: `${chatId}:${role}`, master: role === "orch" });
+    }
+    for (let i = 0; i < judges; i++) runningRoles.push({ id: `${account.accountId}:judge:${i}`, master: false });
     const remainingPercent = cliRemaining(account);
     return {
       ...account,
@@ -624,7 +628,8 @@ export class ChatManager {
       ...(account.auth && account.auth.checkedAt < this.startedAt ? { authStale: true } : {}),
       ...(this.loginErrors.has(account.accountId) ? { loginError: this.loginErrors.get(account.accountId) } : {}),
       ...(remainingPercent === undefined ? {} : { remainingPercent }),
-      runningWorkers,
+      runningWorkers: runningRoles.length,
+      ...(runningRoles.length ? { runningRoles } : {}),
     };
   }
 

@@ -47,16 +47,17 @@ export function pickUsage(u: ProviderUsage | undefined, lowestRemaining = false)
 /**
  * Claude Code's local "/usage" command output (no API call), e.g.
  *   Current session: 8% used · resets Oct 13, 2:20pm (Asia/Seoul)
- *   Current week (all models): 2% used · resets Oct 20, 5am (Asia/Seoul)
+ *   Current week (all models): 2% used · day 1 of 7 · resets Oct 20, 5am (Asia/Seoul)
  */
 export function parseClaudeUsageText(text: string, now = new Date()): ProviderUsage | null {
   const line = (re: RegExp) => {
     const m = re.exec(text);
     if (!m) return undefined;
-    return { usedPercent: Number(m[1]), resetsAt: parseResetTime(m[2] ?? "", now) };
+    const reset = /\bresets\s+([^·(]+)/i.exec(m[2]);
+    return { usedPercent: Number(m[1]), resetsAt: parseResetTime(reset?.[1] ?? "", now) };
   };
-  const fiveHour = line(/Current session:\s*(\d+(?:\.\d+)?)%\s*used(?:\s*·\s*resets\s+([^(\n]+))?/i);
-  const weekly = line(/Current week \(all models\):\s*(\d+(?:\.\d+)?)%\s*used(?:\s*·\s*resets\s+([^(\n]+))?/i);
+  const fiveHour = line(/^[ \t]*Current session:\s*(\d+(?:\.\d+)?)%\s*used([^\r\n]*)/im);
+  const weekly = line(/^[ \t]*Current week \(all models\):\s*(\d+(?:\.\d+)?)%\s*used([^\r\n]*)/im);
   return fiveHour || weekly ? { fiveHour, weekly } : null;
 }
 

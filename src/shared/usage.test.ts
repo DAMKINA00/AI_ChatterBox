@@ -23,6 +23,26 @@ test("reset time rolls over the year", () => {
   assert.equal(parseResetTime("Jan 2, 1am", new Date(2026, 11, 30)), Math.floor(new Date(2027, 0, 2, 1, 0).getTime() / 1000));
 });
 
+test("Claude weekly reset is read after the day of week indicator", () => {
+  const now = new Date(2026, 11, 14, 12);
+  const usage = parseClaudeUsageText([
+    "Current week (all models): 32% used · day 7 of 7 · resets Dec 15, 5am (Asia/Seoul)",
+    "Current week (Fable): 7% used · resets Dec 16, 9am (Asia/Seoul)",
+  ].join("\r\n"), now)!;
+  assert.equal(usage.fiveHour, undefined);
+  assert.deepEqual(pickUsage(usage), {
+    window: "주간", remaining: 68, resetsAt: Math.floor(new Date(2026, 11, 15, 5).getTime() / 1000), warn: false,
+  });
+});
+
+test("Claude quota with no reset leaves it unknown even when the next line has one", () => {
+  const usage = parseClaudeUsageText([
+    "Current week (all models): 32% used · day 7 of 7",
+    "Current week (Fable): 7% used · resets Dec 16, 9am (Asia/Seoul)",
+  ].join("\n"))!;
+  assert.deepEqual(usage.weekly, { usedPercent: 32, resetsAt: null });
+});
+
 test("unrelated text → null", () => {
   assert.equal(parseClaudeUsageText("Not logged in · Please run /login"), null);
 });

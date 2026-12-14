@@ -53,6 +53,18 @@ test("nothing secret goes to the monitor: errors only as fixed texts, private-lo
   assert.equal(payload.deepseek?.error, "로그인이 필요합니다");
 });
 
+test("the monitor keeps distinct activity ids across accounts and puts the master first", () => {
+  const runningRoles = Array.from({ length: 6 }, (_, i) => ({ id: `14:w${i + 1}`, master: false }));
+  runningRoles.push({ id: "14:orch", master: true });
+  const first = monitorAccountsPayload([account("gpt-2", "second", 15, { runningWorkers: 7, runningRoles })], {}, NOW);
+  const after = monitorAccountsPayload([account("gpt-3", "third", 15, { runningWorkers: 7, runningRoles })], {}, NOW + 1);
+  const row = first.groups[0].accounts[0];
+  assert.equal(row.runningWorkers, 7);
+  assert.equal(row.runningRoles?.length, 5);
+  assert.deepEqual(row.runningRoles?.[0], { id: "14:orch", master: true });
+  assert.deepEqual(row.runningRoles, after.groups[0].accounts[0].runningRoles);
+});
+
 test("the feed pushes after usage updates and account changes, coalesced, without asking the core to refresh", async () => {
   let accounts = ACCOUNTS;
   let reads = 0;

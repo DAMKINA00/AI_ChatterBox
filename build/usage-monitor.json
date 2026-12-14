@@ -1,6 +1,6 @@
 {
   "repository": "DAMKINA00/AI_UsageMonitor",
-  "revision": "02148cbe4226f9d6bfb1cd7a30db09384882ad72",
+  "revision": "e6e2c33e22ef23df7ae5ed4760949296e7a8dee4",
   "project": "AIUsageMonitor.csproj",
   "publish": {
     "runtime": "win-x64",

@@ -24,50 +24,19 @@ test("single tray keeps all monitor actions and gates update installation on dow
   assert.equal(downloading.find(i => i.label === "AI 사용량 모니터")!.checked, false);
 });
 
-test("a monitor reporting characterSet gets a per-character submenu; all/none and each checkbox send the right commands", () => {
+test("the character display remains a single toggle with legacy monitor state", () => {
   const calls: unknown[][] = [];
   const actions = { enable() {}, command: (...args: unknown[]) => calls.push(args), check() {}, install() {} };
-  const base = { visible: true, topmost: false, characters: true, taskbar: true, startup: false, usageAlerts: true, activityAlerts: false, claudeDesktop: true, claudeLoggedIn: true };
-  const menu = suiteMenu({ enabled: true, running: true, state: { ...base, characterSet: ["orch", "gpt"] } }, { status: "idle", currentVersion: "1" }, actions);
-  const settings = menu.find(i => i.label === "사용량 모니터 설정")!.submenu as any[];
-  const sub = settings.find(i => i.label === "캐릭터 표시").submenu as any[];
-  const boxes = sub.filter(i => i.type === "checkbox");
-  assert.deepEqual(boxes.map(i => `${i.label}=${i.checked}`), ["마스터(Orch)=true", "클로드=false", "지피티=true", "제미나이=false", "그록=false"]);
-  boxes.find(i => i.label === "그록").click({ checked: true });
-  boxes.find(i => i.label === "지피티").click({ checked: false });
-  sub.find(i => i.label === "모두 표시").click();
-  sub.find(i => i.label === "모두 숨기기").click();
-  assert.deepEqual(calls, [
-    ["character", { id: "grok", on: true }], ["character", { id: "gpt", on: false }],
-    ...["orch", "claude", "gpt", "gemini", "grok"].map(id => ["character", { id, on: true }]),
-    ["characters", false],
-  ]);
-  const none = suiteMenu({ enabled: true, running: true, state: { ...base, characters: false, characterSet: [] } }, { status: "idle", currentVersion: "1" }, actions);
-  const noneSub = ((none.find(i => i.label === "사용량 모니터 설정")!.submenu as any[]).find(i => i.label === "캐릭터 표시").submenu) as any[];
-  assert.equal(noneSub.find(i => i.label === "모두 숨기기").enabled, true, "always enabled while running: the checks may lag behind commands in flight");
-  assert.equal(noneSub.find(i => i.label === "모두 표시").enabled, true);
-  const stopped = suiteMenu({ enabled: true, running: false, state: { ...base, characterSet: ["orch"] } }, { status: "idle", currentVersion: "1" }, actions);
-  const stoppedSub = ((stopped.find(i => i.label === "사용량 모니터 설정")!.submenu as any[]).find(i => i.label === "캐릭터 표시").submenu) as any[];
-  assert.ok(stoppedSub.every(i => i.type === "separator" || i.enabled === false), "nothing is clickable while the monitor is not running");
-});
-
-test("[review 1078-1] hide all then show all on a stale Orch-only snapshot still turns all five on", () => {
-  const calls: unknown[][] = [];
-  const actions = { enable() {}, command: (...args: unknown[]) => calls.push(args), check() {}, install() {} };
-  const base = { visible: true, topmost: false, characters: true, taskbar: true, startup: false, usageAlerts: true, activityAlerts: false, claudeDesktop: true, claudeLoggedIn: true };
-  // Both clicks use the same snapshot (the monitor has not answered the first one yet).
-  const menu = suiteMenu({ enabled: true, running: true, state: { ...base, characterSet: ["orch"] } }, { status: "idle", currentVersion: "1" }, actions);
-  const sub = ((menu.find(i => i.label === "사용량 모니터 설정")!.submenu as any[]).find(i => i.label === "캐릭터 표시").submenu) as any[];
-  sub.find(i => i.label === "모두 숨기기").click();
-  sub.find(i => i.label === "모두 표시").click();
-  // Applied in order by the monitor: everything off, then each of the five on, Orch included.
-  assert.deepEqual(calls, [["characters", false], ...["orch", "claude", "gpt", "gemini", "grok"].map(id => ["character", { id, on: true }])]);
-});
-
-test("DeepSeek appears only for monitors that report it in characterIds", () => {
-  const base = { visible: true, topmost: false, characters: true, taskbar: true, startup: false, usageAlerts: true, activityAlerts: false, claudeDesktop: true, claudeLoggedIn: true };
-  const labels = (state: any) => (((suiteMenu({ enabled: true, running: true, state }, { status: "idle", currentVersion: "1" }, { enable() {}, command() {}, check() {}, install() {} })
-    .find(i => i.label === "사용량 모니터 설정")!.submenu as any[]).find(i => i.label === "캐릭터 표시").submenu) as any[]).filter(i => i.type === "checkbox").map(i => i.label);
-  assert.deepEqual(labels({ ...base, characterSet: [] }), ["마스터(Orch)", "클로드", "지피티", "제미나이", "그록"]);
-  assert.deepEqual(labels({ ...base, characterSet: [], characterIds: ["orch", "claude", "gpt", "gemini", "grok", "deepseek"] }), ["마스터(Orch)", "클로드", "지피티", "제미나이", "그록", "딥시크"]);
+  const base = { visible: true, topmost: false, characters: true, taskbar: true, startup: false, usageAlerts: true, activityAlerts: false, claudeDesktop: true, claudeLoggedIn: true, characterSet: ["orch", "gpt"] as const };
+  const item = (running: boolean, characters: boolean) => {
+    const state = { ...base, characters, characterSet: [...base.characterSet] };
+    const menu = suiteMenu({ enabled: true, running, state }, { status: "idle", currentVersion: "1" }, actions);
+    return (menu.find(i => i.label === "사용량 모니터 설정")!.submenu as any[]).find(i => i.label === "캐릭터 표시");
+  };
+  assert.deepEqual([item(true, true).type, item(true, true).checked, item(true, true).submenu], ["checkbox", true, undefined]);
+  assert.equal(item(false, true).enabled, false);
+  assert.equal(item(true, false).checked, false);
+  item(true, true).click({ checked: false });
+  item(true, false).click({ checked: true });
+  assert.deepEqual(calls, [["characters", false], ["characters", true]]);
 });

@@ -99,7 +99,8 @@ function startDesktopServices() {
     meetingCancel: requestId => { void core?.call("monitor:meeting-cancel", [requestId]).catch(() => undefined); },
     meetingSnapshot: () => core!.call<MeetingSnapshot>("monitor:meeting-snapshot", []),
   });
-  monitorFeed = new MonitorFeed({ accounts: () => core!.call("cli-accounts:list", []), send: payload => usage?.setAccounts(payload) });
+  monitorFeed = new MonitorFeed({ accounts: () => core!.call("cli-accounts:list", []), send: payload => usage?.setAccounts(payload),
+    pollWhile: () => !!usage?.snapshot().running });
   monitorFeed.changed();
   updates = new AppUpdates(autoUpdater, {
     version: app.getVersion(), enabled: allowed && !process.env.PORTABLE_EXECUTABLE_DIR,
@@ -334,6 +335,7 @@ app.on("before-quit", event => {
   void (async () => {
     try { await usage?.stop(); }
     catch (error) { quitting = false; reportDesktopError(error); return; }
+    monitorFeed?.dispose();
     updates?.stop();
     await remote?.stop();
     tray?.destroy();

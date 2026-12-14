@@ -47,6 +47,8 @@ export interface CliAccount {
   usage?: ProviderUsage & { checkedAt: number };
 }
 
+export interface CliActivity { id: string; master: boolean }
+
 export interface CliAccountStatus extends CliAccount {
   isDefault: boolean;
   authStatus: "authenticated" | "required" | "unknown";
@@ -57,6 +59,8 @@ export interface CliAccountStatus extends CliAccount {
   remainingPercent?: number;
   /** Live drivers currently running a turn on this account (all chats). */
   runningWorkers: number;
+  /** Active roles keep the same id when they switch CLI accounts. */
+  runningRoles?: CliActivity[];
 }
 
 /**
