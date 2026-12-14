@@ -22,9 +22,11 @@ export function monitorAccountsPayload(accounts: CliAccountStatus[], usage: Usag
   // Labels that look private are replaced and errors go out only as fixed texts (shared/usage-view.ts).
   const activity = new Map(accounts.map(a => [a.accountId, a.runningRoles]));
   const groups = publicUsageGroups(usageGroups(accounts, usage)).map(group => ({ ...group, accounts: group.accounts.map(row => {
-    const roles = activity.get(row.accountId);
-    return roles?.length ? { ...row, runningWorkers: Math.max(row.runningWorkers, roles.length),
-      runningRoles: [...roles].sort((a, b) => Number(b.master) - Number(a.master)).slice(0, AVATARS_PER_CARD) } : row;
+    // The monitor also uses the count for overflow and as a fallback when roles are absent.
+    // Only visible assignments count here, even when background requests hold the account.
+    const roles = activity.get(row.accountId) ?? [];
+    return { ...row, runningWorkers: roles.length,
+      ...(roles.length ? { runningRoles: [...roles].sort((a, b) => Number(b.master) - Number(a.master)).slice(0, AVATARS_PER_CARD) } : {}) };
   }) }));
   const d = usage.deepseek;
   return {

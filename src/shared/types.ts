@@ -57,7 +57,7 @@ export interface CliAccountStatus extends CliAccount {
   loginError?: string;
   /** Lowest remaining percent of the 5-hour and weekly windows; undefined when unknown or stale. */
   remainingPercent?: number;
-  /** Live drivers currently running a turn on this account (all chats). */
+  /** Busy count for account guards, including queued approval and council requests. */
   runningWorkers: number;
   /** Roles shown by the monitor, including assignments whose driver is switching accounts. */
   runningRoles?: CliActivity[];

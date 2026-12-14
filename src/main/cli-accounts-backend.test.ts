@@ -10,6 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { DEFAULT_SETTINGS, type AgentEvent } from "../shared/types";
 import { Store } from "./db";
 import { ChatManager } from "./chats";
+import { monitorAccountsPayload } from "./usage-monitor-feed";
 import { CliAccounts, OWNER_MARKER, cliRemaining, resolveAccountPolicy, sanitizePolicies } from "./cli-accounts";
 import { CODEX_DISPOSE_TIMEOUT_MS, CodexDriver, CodexServer } from "./drivers/codex";
 import { readGrokAuth } from "./drivers/grok";
@@ -840,6 +841,35 @@ test("[P2] account removal joins an in-progress login token cleanup without crea
     f.chats.createCliAccount("gpt");
     assert.notEqual(f.chats.codex("gpt-2"), first);
   } finally { gate.resolve(); await removal?.catch(() => undefined); restore(); await f.close(); }
+});
+
+test("approval traffic never spawns worker avatars or overflow on the master's card", async () => {
+  const f = fixture();
+  const chat = f.store.createChat(f.project.id, "monitor");
+  const accountId = "gpt-1";
+  const live = (f.chats as any).live;
+  const worker = { accountId, driver: { running: true } };
+  live.set(chat.id, { orch: { accountId, driver: { running: true } }, w1: worker });
+  const snapshot = () => monitorAccountsPayload([f.chats.getCliAccount(accountId)!], {}, 1).groups[0].accounts[0];
+  const releases: (() => void)[] = [];
+  try {
+    const before = snapshot();
+    assert.equal(before.runningWorkers, 2);
+    assert.deepEqual(before.runningRoles, [{ id: `${chat.id}:orch`, master: true }, { id: `${chat.id}:w1`, master: false }]);
+    for (let i = 0; i < 4; i++) {
+      releases.push(f.chats.holdJudgeAccount(accountId));
+      assert.equal(f.chats.getCliAccount(accountId)?.runningWorkers, 3 + i);
+      assert.deepEqual(snapshot(), before);
+    }
+    live.delete(chat.id);
+    assert.equal(snapshot().runningWorkers, 0, "judge-only activity must not trigger the monitor's count fallback");
+    assert.equal(snapshot().runningRoles, undefined);
+    assert.throws(() => f.chats.loginCliAccount(accountId), /실행 중/);
+  } finally {
+    live.delete(chat.id);
+    for (const release of releases) release();
+    await f.close();
+  }
 });
 
 // Account-specific judge sessions must never fall back to the CLI's default credentials.

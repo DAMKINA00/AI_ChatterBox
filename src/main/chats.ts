@@ -627,8 +627,8 @@ export class ChatManager {
     for (const [chatId, slot] of this.live) for (const [role, live] of Object.entries(slot)) {
       if (live?.accountId === account.accountId && live.driver.running) runningRoles.push({ id: `${chatId}:${role}`, master: role === "orch" });
     }
-    for (let i = 0; i < judges; i++) runningRoles.push({ id: `${account.accountId}:judge:${i}`, master: false });
-    const runningWorkers = runningRoles.length;
+    // Approval and council requests hold the account, but have no worker avatar.
+    const runningWorkers = runningRoles.length + judges;
     for (const [id, handoff] of this.monitorHandoffs) {
       if (handoff.accountId === account.accountId && !this.live.get(handoff.chatId)?.[handoff.role]?.driver.running)
         runningRoles.push({ id, master: handoff.role === "orch" });
