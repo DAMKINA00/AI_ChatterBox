@@ -96,7 +96,15 @@ export class ChatManager {
   private codexServers = new Map<CliAccountId, { server: CodexServer; token: string; closing?: Promise<void>; closeError?: Error }>();
   private accountChanges = new Set<CliAccountId>();
   private accountJudges = new Map<CliAccountId, number>();
+  private monitorHandoffs = new Map<string, { chatId: number; role: Role; accountId: CliAccountId }>();
   releaseAccountJudges?: (id: CliAccountId) => Promise<void>;
+
+  holdMonitorHandoff(chatId: number, role: Role, accountId: CliAccountId): () => void {
+    const id = `${chatId}:${role}`;
+    const state = { chatId, role, accountId };
+    this.monitorHandoffs.set(id, state);
+    return () => { if (this.monitorHandoffs.get(id) === state) this.monitorHandoffs.delete(id); };
+  }
 
   holdJudgeAccount(id: CliAccountId): () => void {
     this.assertAccountAvailable(id);
@@ -620,6 +628,11 @@ export class ChatManager {
       if (live?.accountId === account.accountId && live.driver.running) runningRoles.push({ id: `${chatId}:${role}`, master: role === "orch" });
     }
     for (let i = 0; i < judges; i++) runningRoles.push({ id: `${account.accountId}:judge:${i}`, master: false });
+    const runningWorkers = runningRoles.length;
+    for (const [id, handoff] of this.monitorHandoffs) {
+      if (handoff.accountId === account.accountId && !this.live.get(handoff.chatId)?.[handoff.role]?.driver.running)
+        runningRoles.push({ id, master: handoff.role === "orch" });
+    }
     const remainingPercent = cliRemaining(account);
     return {
       ...account,
@@ -628,7 +641,7 @@ export class ChatManager {
       ...(account.auth && account.auth.checkedAt < this.startedAt ? { authStale: true } : {}),
       ...(this.loginErrors.has(account.accountId) ? { loginError: this.loginErrors.get(account.accountId) } : {}),
       ...(remainingPercent === undefined ? {} : { remainingPercent }),
-      runningWorkers: runningRoles.length,
+      runningWorkers,
       ...(runningRoles.length ? { runningRoles } : {}),
     };
   }

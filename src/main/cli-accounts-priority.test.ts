@@ -584,6 +584,28 @@ test("[review3 2] a silent archive after a confirmed close only warns: the switc
   } finally { await f.close(); }
 });
 
+test("a worker avatar survives a priority account handoff while the old driver closes", async () => {
+  const f = fixture();
+  let didClose = () => {};
+  const closing = new Promise<void>(resolve => { didClose = resolve; });
+  try {
+    const { worker, pending } = await failingPriorityRun(f, live => { live.closeStrict = () => closing; });
+    const id = `${f.chat.id}:${worker.key}`;
+    const old = f.chats.getCliAccount("gpt-1")!;
+    assert.equal(old.runningWorkers, 0, "closing does not mark the driver busy again");
+    assert.deepEqual(old.runningRoles, [{ id, master: false }]);
+    f.plan.set("gpt-2", "hold");
+    didClose();
+    await flush();
+    assert.equal(f.chats.getCliAccount("gpt-1")?.runningRoles, undefined);
+    assert.deepEqual(f.chats.getCliAccount("gpt-2")?.runningRoles, [{ id, master: false }]);
+    (f.chats.liveDriver(f.chat.id, worker.key) as any).running = false;
+    f.chats.onDriverEvent!(f.chat.id, worker.key, { type: "turn_end", ok: true });
+    await pending;
+    assert.equal(f.chats.getCliAccount("gpt-2")?.runningRoles, undefined);
+  } finally { didClose(); await f.close(); }
+});
+
 test("[review3 2] a close that never answers or throws is held with switching cleared, so recover is never refused for good", async () => {
   const f = fixture();
   try {

@@ -59,7 +59,7 @@ export interface CliAccountStatus extends CliAccount {
   remainingPercent?: number;
   /** Live drivers currently running a turn on this account (all chats). */
   runningWorkers: number;
-  /** Active roles keep the same id when they switch CLI accounts. */
+  /** Roles shown by the monitor, including assignments whose driver is switching accounts. */
   runningRoles?: CliActivity[];
 }
 

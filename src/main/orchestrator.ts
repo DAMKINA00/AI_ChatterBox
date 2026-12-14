@@ -2001,6 +2001,7 @@ export class Orchestrator {
           if (!next) { r.exhausted = true; return false; }
           r.switching = true;
           r.failover = `${next.accountId}로 전환 중`;
+          const releaseMonitorAvatar = this.chats.holdMonitorHandoff(chatId, target.key, failed);
           const label = PRIORITY_FAILURE_LABEL[r.attempts!.at(-1)!.reason];
           this.chats.emit(chatId, this.chats.route(chatId, target.key), target.key, { type: "notice", text: `우선 할당: ${failed} 실패(${label}) → ${next.accountId}로 전환합니다${next.note ? ` (${next.note})` : ""}. 이전 계정의 실행 종료를 확인한 뒤 새 세션으로 같은 작업을 이어서 실행합니다.` });
           void (async () => {
@@ -2030,7 +2031,7 @@ export class Orchestrator {
             this.chats.agentsChanged(chatId);
             if (this.stopped.has(chatId) || this.epochs.get(chatId) !== epoch) return r.resolve({ ok: false, interrupted: true });
             await run(next);
-          })();
+          })().finally(releaseMonitorAvatar);
           return true;
         };
         void run();

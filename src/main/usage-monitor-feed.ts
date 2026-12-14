@@ -23,7 +23,8 @@ export function monitorAccountsPayload(accounts: CliAccountStatus[], usage: Usag
   const activity = new Map(accounts.map(a => [a.accountId, a.runningRoles]));
   const groups = publicUsageGroups(usageGroups(accounts, usage)).map(group => ({ ...group, accounts: group.accounts.map(row => {
     const roles = activity.get(row.accountId);
-    return roles?.length ? { ...row, runningRoles: [...roles].sort((a, b) => Number(b.master) - Number(a.master)).slice(0, AVATARS_PER_CARD) } : row;
+    return roles?.length ? { ...row, runningWorkers: Math.max(row.runningWorkers, roles.length),
+      runningRoles: [...roles].sort((a, b) => Number(b.master) - Number(a.master)).slice(0, AVATARS_PER_CARD) } : row;
   }) }));
   const d = usage.deepseek;
   return {
