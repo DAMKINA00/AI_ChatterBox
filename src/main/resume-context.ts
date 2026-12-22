@@ -21,6 +21,7 @@ export interface InstructionSnapshot {
   text: string;
   mode?: "direct" | "delegated";
   dualInvestigation?: boolean;
+  reviewReason?: string;
   planning: boolean;
   reviewing: boolean;
   /** Id of the approved /plan being carried out; absent on older snapshots (never inferred). */
@@ -69,7 +70,7 @@ export function instructionToResume(events: readonly TimelineEvent[], saved: Ins
   const recorded = dispatches.findLast(d => d.instructionId === id);
   // Slash commands are direct messages; a queued follow-up never inherits one.
   const command = id === directId ? text : "";
-  return { id, text, mode: recorded?.mode, dualInvestigation: recorded?.dualInvestigation, planning: /^\/plan(?:\s|$)/.test(command), reviewing: /^\/review(?:\s|$)/.test(command) };
+  return { id, text, mode: recorded?.mode, dualInvestigation: recorded?.dualInvestigation, reviewReason: recorded?.reviewReason, planning: /^\/plan(?:\s|$)/.test(command), reviewing: /^\/review(?:\s|$)/.test(command) };
 }
 
 export interface ResumeInput {

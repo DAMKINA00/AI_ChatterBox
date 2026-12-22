@@ -1,5 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowLeft, BarChart3, Check, ChevronDown, History, ImagePlus, ListChecks, Loader2, Paperclip, Pause, Play, RotateCcw, Search, SendHorizontal, ShieldCheck, SlidersHorizontal, Workflow, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, BarChart3, Check, ChevronDown, History, ImagePlus, ListChecks, Loader2, Paperclip, Pause, Play, RotateCcw, Search, SendHorizontal, ShieldCheck, SlidersHorizontal, Square, Workflow, X } from "lucide-react";
 import {
   APPROVAL_MODE_LABEL,
   AGENT_LABEL,
@@ -723,10 +723,14 @@ const Composer = forwardRef<ComposerHandle, { chat: Chat; project: Project; busy
   const [uploading, setUploading] = useState(0);
   const [sending, setSending] = useState(0);
   const [pausePending, setPausePending] = useState<"pause" | "resume" | null>(null);
+  const [emergencyStopPending, setEmergencyStopPending] = useState<number | null>(null);
+  const emergencyStopFlights = useRef(new Set<number>());
   const area = useRef<HTMLTextAreaElement>(null);
   const paused = chat.status === "paused";
   const pausing = chat.status === "pausing";
   const pauseInFlight = pausing || !!pausePending;
+  const emergencyStopVisible = chat.status === "working" || chat.status === "approval" || pausing || paused;
+  const emergencyStopBusy = emergencyStopPending === chat.id;
   const missingGeminiMaster = !geminiInstalled && parseOrchestrator(chat.orchestratorModelOverride ?? project.settings.orchestratorModel).agent === "gemini";
   const unavailableMaster = !busy && !paused && missingGeminiMaster;
 
@@ -932,6 +936,21 @@ const Composer = forwardRef<ComposerHandle, { chat: Chat; project: Project; busy
     }
   };
 
+  const requestEmergencyStop = async () => {
+    const chatId = chat.id;
+    if (!emergencyStopVisible || emergencyStopFlights.current.has(chatId)) return;
+    emergencyStopFlights.current.add(chatId);
+    setEmergencyStopPending(chatId);
+    try {
+      await api.stop(chatId);
+    } catch (e) {
+      toast(errorMessage(e));
+    } finally {
+      emergencyStopFlights.current.delete(chatId);
+      setEmergencyStopPending(current => current === chatId ? null : current);
+    }
+  };
+
   return (
     <div className={cn("px-4 pt-1 pb-4", mobile && "px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]")} data-testid="composer">
       <StatusDialog open={statusOpen} onOpenChange={setStatusOpen} chat={chat} project={project} />
@@ -1079,6 +1098,24 @@ const Composer = forwardRef<ComposerHandle, { chat: Chat; project: Project; busy
               </Button>
             </Tooltip>
           ) : null}
+          {emergencyStopVisible && (
+            <Tooltip content="긴급 중지">
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="destructive"
+                className={touch}
+                disabled={emergencyStopBusy}
+                aria-label="긴급 중지"
+                aria-busy={emergencyStopBusy || undefined}
+                title="긴급 중지"
+                data-testid="emergency-stop"
+                onClick={() => void requestEmergencyStop()}
+              >
+                {emergencyStopBusy ? <Loader2 className="animate-spin" /> : <Square className="fill-current" />}
+              </Button>
+            </Tooltip>
+          )}
           {busy && <Button size="sm" variant="outline" onClick={() => void send("next")} disabled={!canSend} aria-label="다음 단계로 전달" title="Alt+Enter" data-testid="send-next" className={cn("rounded-full px-3.5", mobile && "h-11")}>{mobile ? "다음 단계" : "다음 단계 전달"}</Button>}
           <Button size="sm" onClick={() => void send()} disabled={!canSend} aria-label={paused ? "지시 보관" : busy ? "마스터에게 즉시 전달" : planActive && !slashInput ? "계획 세우기" : "보내기"} title="Enter" data-testid="send" className={cn("rounded-full px-3.5", planActive && !slashInput && "bg-orch text-white hover:bg-orch/90", mobile && "h-11 px-4")}>
             {planActive && !slashInput ? <ListChecks /> : <SendHorizontal />}

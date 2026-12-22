@@ -33,6 +33,7 @@ interface Session {
   text: string;
   done?: (ok: boolean) => void;
   queue: Promise<unknown>;
+  closing?: boolean;
   active?: { request: ApprovalRequest; controller: AbortController; tools: Set<string>; pause(): void; resume(): void };
 }
 
@@ -135,7 +136,7 @@ export class ApprovalJudge {
     try {
       const s = await this.session(chatId, accountId);
       // One question at a time per chat; queued decisions also hold their account.
-      const run = s.queue.then(() => this.sessions.get(chatId) === s ? this.ask(chatId, s, request, input) : null);
+      const run = s.queue.then(() => !s.closing && this.sessions.get(chatId) === s ? this.ask(chatId, s, request, input) : null);
       s.queue = run.catch(() => undefined);
       return await run;
     } finally { release(); }
@@ -203,7 +204,7 @@ export class ApprovalJudge {
       }
       s.active = undefined;
       s.done = undefined;
-      if (!completed) {
+      if (!completed && !s.closing) {
         if (this.sessions.get(chatId) === s) this.sessions.delete(chatId);
         await s.driver.stop().catch(() => undefined);
         await s.driver.dispose().catch(() => undefined);
@@ -218,12 +219,18 @@ export class ApprovalJudge {
   async interrupt(chatId: number, strict = false) {
     this.chatGenerations.set(chatId, (this.chatGenerations.get(chatId) ?? 0) + 1);
     const s = this.sessions.get(chatId);
+    if (s) s.closing = true;
     if (!strict) this.sessions.delete(chatId);
     s?.active?.controller.abort();
     s?.done?.(false);
-    await s?.driver.stop().catch(() => undefined);
-    if (strict) { await s?.driver.dispose(); if (this.sessions.get(chatId) === s) this.sessions.delete(chatId); }
-    else await s?.driver.dispose().catch(() => undefined);
+    if (!s) return;
+    if (strict && s.driver.closeStrict) await s.driver.closeStrict();
+    else await s.driver.stop().catch(() => undefined);
+    // Account removal also needs disposal of the driver's resources after the turn has ended.
+    if (strict) await s.driver.dispose();
+    else await s.driver.dispose().catch(() => undefined);
+    if (strict && s.driver.running) throw new Error("승인 판단 종료가 확인되지 않았습니다.");
+    if (this.sessions.get(chatId) === s) this.sessions.delete(chatId);
   }
 
   async dispose() {

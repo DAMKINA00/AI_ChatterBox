@@ -23,7 +23,9 @@ export function completionIssue(id: number, mode: "direct" | "delegated" | undef
   if (missing.length) return `미완료 협의 ${missing.map((c) => c.id).join(", ")}. 가능하면 ask의 supersedes에 협의 id를 넣어 보완·재배정하고, 불가능하면 미완료 사유를 보고하세요.`;
   if (reviewGate) {
     const changed = work.filter((c) => c.kind === "implement" && c.status === "done" && c.filesChanged.some((f) => /\.(?:[cm]?[jt]sx?|py|cs|java|go|rs|c|cpp|h|vue|svelte|sql)$/i.test(f)));
-    if (changed.some((c) => !work.some((r) => r.kind === "review" && r.status === "done" && r.toRole !== c.toRole && r.seq > c.seq)))
+    // A focused fix in response to a review does not renew the same review requirement.
+    if (changed.length && !work.some(r => r.kind === "review" && r.status === "done" &&
+        changed.some(c => r.toRole !== c.toRole && r.seq > c.seq)))
       return "코드를 변경한 작업자와 다른 작업자의 교차 리뷰 결과가 필요합니다.";
   }
   return null;

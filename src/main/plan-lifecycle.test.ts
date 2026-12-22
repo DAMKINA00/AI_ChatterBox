@@ -251,11 +251,64 @@ test("a new successful worker result permits continuation even before the checkl
   } finally { f.close(); }
 });
 
-test("implementation cannot end successfully without a task checklist, even when it changed no files", async () => {
+test("a direct answer does not probe worker accounts or models", async () => {
+  const f = fixture();
+  try {
+    f.chats.teamCapabilities = async () => { throw new Error("unexpected worker lookup"); };
+    await f.chats.send(f.chat.id, "explain this", []);
+    const result = await f.engine.call(f.chat.id, "orch", "route_request", { mode: "direct", reason: "known" });
+    assert.equal(result.isError, false);
+    f.master().finish();
+    assert.equal(f.store.chat(f.chat.id)!.status, "done");
+  } finally { f.close(); }
+});
+
+test("a single bounded change finishes without a checklist or a second agent", async () => {
+  const f = fixture();
+  try {
+    await f.chats.send(f.chat.id, "fix one label", []);
+    const route = await f.engine.call(f.chat.id, "orch", "route_request", { mode: "delegated", split: "single", reason: "label" });
+    assert.equal(route.isError, false);
+    const worker = f.store.createAgent(f.chat.id, "claude", "label");
+    const c = f.store.createConsult(f.chat.id, "orch", worker.key, "implement", "label", [], f.engine.instructions.get(f.chat.id).id);
+    f.store.finishConsult(c.id, "done", "verified label", ["src/label.ts"]);
+    f.master().finish();
+    assert.equal(f.store.chat(f.chat.id)!.status, "done");
+    assert.equal(f.master().sendCalls.length, 1);
+  } finally { f.close(); }
+});
+
+test("explicit review rationale requires a non-author once, without a loop on follow-up fixes", async () => {
+  const f = fixture();
+  try {
+    await f.chats.send(f.chat.id, "fix and review permissions", []);
+    const route = (reviewReason: string) => f.engine.call(f.chat.id, "orch", "route_request", { mode: "delegated", split: "single", reason: "permission change", reviewReason });
+    assert.equal((await route("  ")).isError, true);
+    assert.equal((await route("permission boundary")).isError, false);
+    const worker = f.store.createAgent(f.chat.id, "claude", "permission");
+    const reviewer = f.store.createAgent(f.chat.id, "gpt", "review");
+    const id = f.engine.instructions.get(f.chat.id).id;
+    const change = () => {
+      const c = f.store.createConsult(f.chat.id, "orch", worker.key, "implement", "permission", [], id);
+      f.store.finishConsult(c.id, "done", "verified", ["src/access.ts"]);
+    };
+    change();
+    f.master().finish();
+    await waitFor(() => f.master().sendCalls.length === 2);
+    assert.match(f.master().sendCalls.at(-1)!.text, /교차 리뷰/);
+    const r = f.store.createConsult(f.chat.id, "orch", reviewer.key, "review", "permission", [], id);
+    f.store.finishConsult(r.id, "done", "fix condition", []);
+    change();
+    f.master().finish();
+    assert.equal(f.store.chat(f.chat.id)!.status, "done");
+  } finally { f.close(); }
+});
+
+test("multi-step implementation records a checklist even when it changed no files", async () => {
   const f = fixture();
   try {
     await f.chats.send(f.chat.id, "finish implementation and validation", []);
-    await f.engine.call(f.chat.id, "orch", "route_request", { mode: "delegated", reason: "implementation" });
+    await f.engine.call(f.chat.id, "orch", "route_request", { mode: "delegated", split: "sequential", reason: "implementation" });
     const worker = f.store.createAgent(f.chat.id, "claude", "finish implementation");
     const c = f.store.createConsult(f.chat.id, "orch", worker.key, "implement", "finish", [], f.engine.instructions.get(f.chat.id).id);
     f.store.finishConsult(c.id, "done", "existing implementation verified; review next", []);

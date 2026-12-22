@@ -158,7 +158,7 @@ function registerHandlers(rpc: CoreRpc) {
     return models;
   });
   ipcMain.handle("chats:fork", (_e, id: number, options: ChatForkOptions) => { notDeleting(id); return chats.forkChat(id, options); });
-  ipcMain.handle("chats:stop", (_e, id: number) => orchestrator.stop(id));
+  ipcMain.handle("chats:stop", (_e, id: number) => orchestrator.emergencyStop(id));
   ipcMain.handle("chats:pause", (_e, id: number) => orchestrator.pause(id));
   ipcMain.handle("chats:resume", (_e, id: number) => { notDeleting(id); return orchestrator.resume(id); });
   ipcMain.handle("chats:command", (_e, id: number, name: string, arg: string) => { notDeleting(id); return orchestrator.command(id, name, arg); });

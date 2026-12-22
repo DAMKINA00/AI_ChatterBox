@@ -125,6 +125,7 @@ export class ApprovalService {
   /** Exact actions the judge already allowed, per chat. */
   private judged = new Map<number, Set<string>>();
   private versions = new Map<number, number>();
+  private roleVersions = new Map<string, number>();
 
   constructor(private host: ApprovalHost) {}
 
@@ -155,6 +156,8 @@ export class ApprovalService {
   async request(chatId: number, folder: string, input: ApprovalInput, judgeSignal?: AbortSignal): Promise<VerdictResult> {
     if (judgeSignal?.aborted) return { verdict: "deny", reason: "승인 판단이 종료되었습니다." };
     const version = this.versions.get(chatId) ?? 0;
+    const roleKey = `${chatId}:${input.role}`;
+    const roleVersion = this.roleVersions.get(roleKey);
     const c = classify(input, folder);
     const log = (decision: string, scope: string, by: string, reason?: string) =>
       this.host.log(chatId, input.role, input, c.risk, decision, scope, by, reason);
@@ -220,7 +223,7 @@ export class ApprovalService {
     if (mode === "orchestrator" && this.host.judge) {
       const id = `ap:${randomUUID()}`;
       const answer = await this.host.judge(chatId, { ...base, id }, input).catch(() => null);
-      if ((this.versions.get(chatId) ?? 0) !== version) return { verdict: "deny", reason: "작업이 중지되었거나 승인 설정이 변경되었습니다. 다시 요청하세요." };
+      if ((this.versions.get(chatId) ?? 0) !== version || this.roleVersions.get(roleKey) !== roleVersion) return { verdict: "deny", reason: "작업이 중지되었거나 승인 설정이 변경되었습니다. 다시 요청하세요." };
       const changed = this.restriction(chatId, input);
       if (changed) return { verdict: "deny", reason: changed };
       if (answer?.decision === "deny") {
@@ -298,7 +301,10 @@ export class ApprovalService {
 
   /** Deny everything still waiting in a chat (stop, process exit, quit). */
   cancelChat(chatId: number, role?: Role) {
-    this.versions.set(chatId, (this.versions.get(chatId) ?? 0) + 1);
+    if (role) {
+      const key = `${chatId}:${role}`;
+      this.roleVersions.set(key, (this.roleVersions.get(key) ?? 0) + 1);
+    } else this.versions.set(chatId, (this.versions.get(chatId) ?? 0) + 1);
     for (const [id, p] of [...this.pending]) {
       if (p.chatId !== chatId || (role && p.role !== role)) continue;
       this.pending.delete(id);

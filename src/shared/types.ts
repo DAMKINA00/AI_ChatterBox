@@ -436,7 +436,7 @@ export type AgentEvent =
   | { type: "peer_message"; from: Role; to: Role; text: string }
   | { type: "artifacts"; paths: string[] }
   | { type: "agent_usage"; metrics: AgentMetrics }
-  | { type: "dispatch"; instructionId: number; mode: "direct" | "delegated"; reason: string; dualInvestigation?: boolean }
+  | { type: "dispatch"; instructionId: number; mode: "direct" | "delegated"; reason: string; dualInvestigation?: boolean; reviewReason?: string }
   | { type: "image_generation"; id: string; status: "running" | "done" | "error"; prompt?: string; attachment?: AttachmentRef; error?: string }
   | { type: "expression"; expression: AgentExpression }
   /** plan: sent while plan mode was on (a planning request or a revision of the waiting proposal). */

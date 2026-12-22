@@ -185,7 +185,7 @@ function ProjectSettingsSheet({ project, onClose, onAuthError }: { project: Remo
         </section>
         <section className="grid gap-2">
           <h3 className="text-[13px] font-medium">작업 한도</h3>
-          <label className="flex items-center gap-2 text-[13px]"><input type="checkbox" checked={draft.reviewGate} onChange={e => set("reviewGate", e.target.checked)} /> 코드 변경을 마치기 전에 리뷰 받기</label>
+          <label className="flex items-center gap-2 text-[13px]"><input type="checkbox" checked={draft.reviewGate} onChange={e => set("reviewGate", e.target.checked)} /> 위험도와 사용자 요청에 따라 마스터가 교차 리뷰 결정</label>
           <div className="grid gap-2 sm:grid-cols-2">
             {NUMBER_FIELDS.map(([key, label, min, max]) => (
               <label key={key} className="grid gap-1 text-[12.5px]">{label}

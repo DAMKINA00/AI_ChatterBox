@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { DEFAULT_SETTINGS, type AgentEvent, type AgentInput, type AgentKind, type Role } from "../shared/types";
 import type { AgentDriver } from "./drivers/types";
 import { Store } from "./db";
-import { ChatManager } from "./chats";
+import { ChatManager, stopRequest } from "./chats";
 import { Orchestrator } from "./orchestrator";
 
 type Instruction = {
@@ -422,4 +422,63 @@ test("late master preparation from an earlier resume cannot restart after a newe
     await f.close();
   }
   }
+});
+
+test("standalone stop messages bypass AI, never examples, questions or negation", () => {
+  for (const text of ["/stop", "전체 작업을 중지해", "멈춰!", "지금 다 중지해줘", "전부 중단해 주세요"]) assert.ok(stopRequest(text), text);
+  assert.equal(stopRequest("클로드 1호만 중지해")?.target, "클로드 1호");
+  for (const text of ["중지 버튼 고쳐줘", "중지하지 마", "중지해?", "서비스 중지해", "‘중지해’라고 말하면"]) assert.equal(stopRequest(text), undefined, text);
+});
+
+test("stop_agent drains just that worker's queue and stop_all preserves master and other chats", async () => {
+  const f = fixture();
+  try {
+    const id = f.chat.id;
+    const other = f.driverFor(f.store.createChat(f.project.id, "other").id, "orch");
+    const master = f.driverFor(id, "orch");
+    other.running = master.running = true;
+    const call = (name: string, args: object) => f.engine.call(id, "orch", name, args);
+    await call("route_request", { mode: "delegated", reason: "test" });
+    const a = f.store.createAgent(id, "claude", "first");
+    const b = f.store.createAgent(id, "gpt", "second");
+    const first = f.driverFor(id, a.key), second = f.driverFor(id, b.key);
+    const ask = (to: string, file: string) => call("ask", { to, kind: "implement", reason: "test", effort: "high", message: "edit " + file, scope: [file] });
+    const pending = [ask(a.nickname, "a.ts"), ask(b.nickname, "b.ts")];
+    await waitFor(() => first.running && second.running);
+    pending.push(ask(a.nickname, "c.ts"));
+    assert.equal((await f.engine.call(id, b.key, "stop_all", {})).isError, true);
+    assert.equal((await call("stop_agent", { to: a.nickname })).isError, false);
+    assert.ok(!first.running && second.running && master.running);
+    assert.equal(first.sendCalls.length, 1);
+    assert.ok((await ask(a.nickname, "again.ts")).isError);
+    assert.equal((await call("stop_all", {})).isError, false);
+    await Promise.all(pending);
+    assert.ok(!second.running && master.running && other.running);
+    assert.ok((await call("spawn", { kind: "claude", job: "again" })).isError);
+    assert.ok(f.store.listConsults(id).every(c => c.status === "stopped"));
+  } finally { await f.close(); }
+});
+
+test("emergency stop cannot claim success until strict close succeeds and retry clears pending work", async () => {
+  const f = fixture();
+  try {
+    const id = f.chat.id;
+    const master = f.driverFor(id, "orch");
+    master.running = true;
+    let attempts = 0;
+    (master as AgentDriver).closeStrict = async () => {
+      if (++attempts === 1) throw new Error("still running");
+      master.running = false;
+    };
+    f.instruction.queued.push({ text: "old", attachments: [] });
+    await assert.rejects(f.engine.emergencyStop(id), /종료 미확인/);
+    assert.equal(f.store.chat(id)?.status, "pausing");
+    assert.ok(master.running);
+    assert.equal(f.instruction.queued.length, 0);
+    await f.chats.send(id, "전체 작업을 중지해", []);
+    assert.equal(attempts, 2);
+    assert.equal(f.store.chat(id)?.status, "idle");
+    assert.equal(master.sendCalls.length, 0);
+    assert.equal(f.chats.liveDriver(id, "orch"), undefined);
+  } finally { await f.close(); }
 });

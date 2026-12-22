@@ -1236,6 +1236,8 @@ export class ChatManager {
 
     const host: DriverHost = {
       emit: (event) => {
+        // The confirmed-stop path publishes the final event only after checking for exit.
+        if (this.closingDrivers.has(driver)) return;
         if (role === "orch" && event.type === "turn_end" && this.beforeMasterEnd) {
           const checked = this.beforeMasterEnd(chatId, event);
           if (!checked) return;
@@ -1253,6 +1255,7 @@ export class ChatManager {
       },
       nativeId: (id) => this.saveNativeId(chatId, role, cfg.agent, id, accountId, account?.createdAt),
       approve: async (input) => {
+        if (this.closingDrivers.has(driver)) return { verdict: "deny", cancelled: true, reason: "작업이 중지되었습니다." };
         const result = await this.approvals.request(chatId, project.folder, { ...input, role, node: this.route(chatId, role) });
         // A refused or cancelled call never runs: anything held for it ends now.
         if (result.verdict === "deny") this.approvalDenied?.(chatId, role, input.toolId);
@@ -1441,6 +1444,9 @@ export class ChatManager {
   beforeSend?: (chat: Chat, input: AgentInput, delivery: "now" | "next") => Promise<boolean>;
   awaitingUser?: (chatId: number) => boolean;
 
+  /** A stop request must not wait behind a submitted message, plan or steering request. */
+  emergencyStop?: (chatId: number, target?: string) => Promise<void>;
+  private readonly closingDrivers = new WeakSet<AgentDriver>();
   private readonly followups = new Map<number, Promise<void>>();
   private readonly stoppedFollowupEpoch = new Map<number, number>();
   private readonly startingTurns = new Set<number>();
@@ -1448,7 +1454,9 @@ export class ChatManager {
 
   /** The UI waits for durable acceptance, while delivery to the driver continues in the core. */
   submit(chatId: number, text: string, attachmentIds: number[], delivery?: "now" | "next", clientMessageId?: string) {
+    const epoch = this.stoppedFollowupEpoch.get(chatId);
     const accept = () => new Promise<number | null>((resolve, reject) => {
+      if (epoch !== this.stoppedFollowupEpoch.get(chatId)) return reject(new Error("중지 전에 대기하던 지시를 취소했습니다."));
       let accepted = false;
       const token = typeof clientMessageId === "string" && /^[a-zA-Z0-9-]{1,80}$/.test(clientMessageId) ? clientMessageId : undefined;
       void this.send(chatId, text, attachmentIds, delivery, token, id => {
@@ -1460,6 +1468,7 @@ export class ChatManager {
           this.emit(chatId, "orch", null, { type: "notice", text: `저장된 추가 지시의 전달이 지연되거나 실패했습니다. ${error instanceof Error ? error.message : String(error)}` });
       });
     });
+    if (this.emergencyStop && !attachmentIds.length && stopRequest(text)) return accept();
     const previous = this.submissions.get(chatId);
     const ticket = previous ? previous.then(accept, accept) : accept();
     this.submissions.set(chatId, ticket);
@@ -1473,7 +1482,19 @@ export class ChatManager {
     if (!chat) throw new Error("채팅이 없습니다.");
     const attachments = this.store.attachmentsFor(attachmentIds);
     if (!text.trim() && !attachments.length) throw new Error("메시지나 첨부 파일을 입력하세요.");
+    const stop = !attachmentIds.length && stopRequest(text);
+    if (stop && this.emergencyStop) {
+      const event = this.store.addUserEvent(chatId, { type: "user", text, attachments: [], queued: true, delivery: "now", ...(clientMessageId ? { clientMessageId } : {}) }, []);
+      this.sink.event(event);
+      const flight = this.emergencyStop(chatId, stop.target);
+      accepted?.(event.id);
+      await flight;
+      return;
+    }
+    if (chat.status === "pausing") throw new Error("중지 확인 중입니다. 종료를 확인한 뒤 다시 보내 주세요.");
+    const before = this.stoppedFollowupEpoch.get(chatId);
     if (await this.beforeSend?.(chat, { text, attachments }, delivery)) return;
+    if (before !== this.stoppedFollowupEpoch.get(chatId)) throw new Error("작업이 중지되었습니다.");
     chat = this.store.chat(chatId);
     if (!chat) throw new Error("채팅이 없습니다.");
     if (chat.status === "pausing") throw new Error("마스터와 작업자의 중지 확인을 기다리고 있습니다.");
@@ -1576,8 +1597,27 @@ export class ChatManager {
     });
   }
 
-  async stop(chatId: number) {
+  cancelFollowups(chatId: number) {
+    this.submissions.delete(chatId);
+    this.pendingFinal.delete(chatId);
     this.stoppedFollowupEpoch.set(chatId, (this.stoppedFollowupEpoch.get(chatId) ?? 0) + 1);
+  }
+
+  /** End a single dedicated process tree or just its turn on a shared server. Keep failed handles for retry. */
+  async closeRole(chatId: number, role: Role) {
+    const slot = this.live.get(chatId);
+    const live = slot?.[role];
+    if (!slot || !live) return;
+    const driver = live.driver;
+    this.closingDrivers.add(driver);
+    if (driver.closeStrict) await driver.closeStrict();
+    else { await driver.stop(); await driver.dispose(); }
+    if (driver.running) throw new Error("실행 종료를 확인하지 못했습니다.");
+    if (slot[role] === live) delete slot[role];
+  }
+
+  async stop(chatId: number) {
+    this.cancelFollowups(chatId);
     this.approvals.cancelChat(chatId);
     await Promise.allSettled(Object.values(this.live.get(chatId) ?? {}).map((l) => l?.driver.stop()));
     this.pendingFinal.delete(chatId);
@@ -1643,4 +1683,14 @@ function titleFrom(text: string, files: number): string {
   const t = text.replace(/\s+/g, " ").trim();
   if (t) return t.length > 40 ? t.slice(0, 40) + "…" : t;
   return files ? `첨부 ${files}개` : "새 채팅";
+}
+
+/** Only standalone imperatives. Quoted examples, negations and questions go to the master. */
+export function stopRequest(text: string): { target?: string } | undefined {
+  const line = text.trim().replace(/[.!。！]+$/u, "").replace(/\s+/gu, "");
+  if (line.length > 80) return undefined;
+  if (/^\/stop$/i.test(line)) return {};
+  const match = /^(?:지금|즉시|당장|긴급|모두|다|전부|전체|모든|하고있는|진행중인|이채팅의?|작업자들?[을를]?|작업을?|에이전트들?를?)*(?:(?<target>(?:클로드|지피티|제미나이|그록|딥시크)\d+호)[만를을]?(?:작업을?)?)?(?:중지|중단|정지|멈춰|그만)(?:해|해줘요?|해주세요|하세요|해라|시켜줘?|줘|주세요)?$/u.exec(line);
+  if (!match) return undefined;
+  return { target: match.groups?.target?.replace(/\s*(\d+호)$/, " $1") };
 }

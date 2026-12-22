@@ -68,6 +68,7 @@ export class ClaudeDriver implements AgentDriver {
   private pendingSteers = new Set<string>();
   /** Every process this driver started that has not reported its exit yet (closeStrict checks them all). */
   private processes = new Set<ChildProcess>();
+  private closed = false;
 
   constructor(
     private opts: DriverOptions,
@@ -339,6 +340,7 @@ export class ClaudeDriver implements AgentDriver {
       await this.dispose();
       this.noWrites = !!input.noWrites;
     }
+    if (this.closed) throw new Error("종료된 Claude 세션입니다.");
     if (!this.child) this.child = this.start();
     this._running = true;
     this.writeInput(input);
@@ -390,6 +392,7 @@ export class ClaudeDriver implements AgentDriver {
   }
 
   async closeStrict(): Promise<void> {
+    this.closed = true;
     this.child = undefined;
     this._running = false;
     this.pendingSteers.clear();

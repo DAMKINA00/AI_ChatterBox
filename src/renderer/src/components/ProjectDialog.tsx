@@ -184,7 +184,7 @@ export function ProjectDialog({ open, onOpenChange, project }: Props) {
 
           {!project && (
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[12px] text-muted-foreground">{APPROVAL_MODE_LABEL[selectedApprovalMode]} · {settings.reviewGate ? "교차 리뷰 사용" : "교차 리뷰 끔"}</span>
+              <span className="text-[12px] text-muted-foreground">{APPROVAL_MODE_LABEL[selectedApprovalMode]} · {settings.reviewGate ? "마스터 판단 리뷰" : "교차 리뷰 끔"}</span>
               <Button type="button" variant="ghost" size="sm" aria-expanded={advanced} aria-controls="project-advanced" onClick={() => setAdvanced(value => !value)}>
                 고급 설정 <ChevronDown className={cn(advanced && "rotate-180")} />
               </Button>
@@ -415,8 +415,8 @@ export function ProjectDialog({ open, onOpenChange, project }: Props) {
             <div className="text-[12px] font-medium text-muted-foreground">협업 규칙</div>
             <div className="flex items-center justify-between gap-4">
               <div>
-                <div className="text-[13px] font-medium">코드 변경 후 교차 리뷰</div>
-                <div className="text-[12px] text-muted-foreground">구현한 작업자와 다른 작업자가 끝내기 전에 리뷰합니다</div>
+                <div className="text-[13px] font-medium">필요한 경우에만 교차 리뷰</div>
+                <div className="text-[12px] text-muted-foreground">마스터가 구체적인 위험이나 사용자 요청을 근거로 별도 리뷰를 결정합니다</div>
               </div>
               <Switch checked={settings.reviewGate} onChange={(v) => set("reviewGate", v)} label="교차 리뷰" />
             </div>
