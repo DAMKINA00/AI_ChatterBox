@@ -125,10 +125,11 @@ export class ChatCompletionDriver implements AgentDriver {
       const catalog = await this.env.service.json("/v1/models", undefined, signal);
       if (!catalog.data?.some((m: any) => m.id === model)) throw new Error(`${this.label} 계정에서 ${model} 모델을 사용할 수 없습니다. 연결과 모델 목록을 확인하세요.`);
       this.history.push({ role: "user", content: input.text + fileNote(input.attachments) });
-      const bridgeUrl = this.opts.readOnly ? undefined : this.env.bridgeUrl?.();
+      const bridgeUrl = this.opts.readOnly && !this.opts.bridgeOnly ? undefined : this.env.bridgeUrl?.();
       const bridgeTools: ToolDef[] = bridgeUrl ? (await (await fetch(bridgeUrl + "/tools", { signal, redirect: "error" })).json()).tools : [];
       const video = this.agent === "gemini" && this.env.service.settings().videoEnabled && this.opts.allowImages !== false && !this.opts.readOnly && !input.noWrites;
-      const tools = this.opts.readOnly ? [] : [...STUDIO_TOOLS, ...(video ? VIDEO_TOOLS : []), ...bridgeTools.map(t => ({ ...t, name: `chatterbox_${t.name}` }))];
+      const native = this.opts.readOnly ? [] : [...STUDIO_TOOLS, ...(video ? VIDEO_TOOLS : [])];
+      const tools = [...native, ...bridgeTools.map(t => ({ ...t, name: `chatterbox_${t.name}` }))];
       const instructions = `${this.opts.instructions ?? ""}\n실제 작업 폴더: ${this.opts.cwd}\n연결: ${this.label} (${model}). 제공된 도구의 실제 결과만 보고한다. 파일 경로는 작업 폴더 기준이다. ${this.agent === "deepseek" ? "이미지·영상 생성 도구는 제공하지 않는다." : "영상은 사용자가 명시적으로 요청하고 영상 도구가 활성화된 경우에만 생성한다. 요청하지 않은 영상 생성이나 영상 검증 생성은 금지한다."} ${input.noWrites ? "읽기 전용 작업: 파일 수정과 변경 명령 금지." : ""}`;
       for (let round = 0; round < 80; round++) {
         signal.throwIfAborted();

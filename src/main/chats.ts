@@ -1280,7 +1280,8 @@ export class ChatManager {
       model: cfg.model || undefined,
       effort,
       instructions,
-      readOnly: false,
+      readOnly: !!chat.projectCoordinator,
+      bridgeOnly: !!chat.projectCoordinator,
       allowImages: role !== "orch",
       workerSession: role === "orch" ? undefined : {
         projectRoot: join(this.tmpDir, "..", "AI AGENT"),
@@ -1301,6 +1302,7 @@ export class ChatManager {
           mcpServers: () => this.toolsFor?.(this.store.chat(chatId)!, role, "claude") ?? {},
           // Bridge tools (master: spawn/ask/…; workers: ask/agents) never need a permission prompt.
           allowedTools: ["mcp__chatterbox_bridge"],
+          ...(chat.projectCoordinator ? { tools: [], strictMcp: true } : {}),
           expectedTools: () => this.bridgeToolNames?.(chatId, role) ?? [],
           warnKey: `chat-${chatId}`,
         },
@@ -1434,7 +1436,7 @@ export class ChatManager {
 
   /** A message to a pending proposal starts a revision even if the plan toggle is off. */
   private plansNextInput(chat: Chat): boolean {
-    return !!chat.planMode || pendingProposal(this.store.events(chat.id)) !== undefined;
+    return !!chat.planMode || pendingProposal(this.store.events(chat.id, "plan")) !== undefined;
   }
 
   /** Called instead of sendHandler while the chat is working (extra instructions). */
@@ -1534,7 +1536,8 @@ export class ChatManager {
   async startTurn(chatId: number, display: string, attachmentIds: number[], run: () => Promise<void>, plan = false,
     clientMessageId?: string, accepted?: (eventId: number) => void) {
     const attachments = this.store.attachmentsFor(attachmentIds);
-    const isFirst = !this.store.hasUserEvent(chatId) && !this.store.chat(chatId)?.fork;
+    const current = this.store.chat(chatId);
+    const isFirst = !current?.projectCoordinator && !this.store.hasUserEvent(chatId) && !current?.fork;
     const userEvent = this.store.addUserEvent(chatId, { type: "user", text: display, attachments,
       ...(plan ? { plan: true as const } : {}), ...(clientMessageId ? { clientMessageId } : {}) }, attachmentIds);
     this.sink.event(userEvent);

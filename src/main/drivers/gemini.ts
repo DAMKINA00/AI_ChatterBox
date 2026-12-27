@@ -84,8 +84,8 @@ export class GeminiDriver implements AgentDriver {
     try { ({ name, args } = normalizeGeminiTool(name, args)); }
     catch (error) { return deny(error instanceof Error ? error.message : String(error)); }
     if (!this.hooksReady) return deny("Antigravity 승인 연결을 초기화하지 못했습니다.");
-    if (this.opts.readOnly) return deny("읽기 전용 세션에서는 이 도구를 사용할 수 없습니다.");
     const bridge = geminiBridgeTool(name, args);
+    if (this.opts.readOnly && !(this.opts.bridgeOnly && bridge)) return deny("읽기 전용 세션에서는 이 도구를 사용할 수 없습니다.");
     const imageTool = name === "generate_image";
     const computerUse = name !== "browser_subagent" && /^(?:browser_|open_browser_url$|read_browser_page$|list_browser_pages$|capture_browser_|click_browser_pixel$|execute_browser_javascript$)/.test(name);
     const writes = GEMINI_WRITE_TOOLS.has(name);

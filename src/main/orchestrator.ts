@@ -45,6 +45,7 @@ import {
   type WorkerKind,
 } from "../shared/types";
 import type { ChatManager } from "./chats";
+import { PROJECT_TOOLS, dispatchThreads, projectInstructions, threadDetail, threadOverview } from "./project-coordinator";
 import { bridgeServerConfig, textResult, type ToolDef, type ToolResult } from "./local-bridge";
 import { mimeOf } from "./attachments";
 import type { AgentInput } from "./drivers/types";
@@ -215,7 +216,7 @@ const CHECK_AGENT_TOOL: ToolDef = {
 const CHECKLIST_TOOL: ToolDef = {
   name: "checklist",
   description:
-    "작업 체크리스트를 등록·갱신합니다 (화면 상단 카드). 전체 단계 목록을 매번 보내세요. owner에 담당 닉네임을 적으세요. 선행이 있는 단계에는 id를 붙이고 dependsOn에 선행 단계 id를 적으세요. 협의가 시작되면 consultIds에 협의 id를 연결하세요. 앱은 이 정보로 작업을 배정하거나 완료 처리하지 않으며 status는 직접 갱신합니다. status: pending | inProgress | completed | cancelled. 진행하지 않기로 한 단계는 목록에서 빼지 말고 cancelled와 cancelReason(사유)으로 남기세요. cancelled는 완료가 아니며 그 단계를 선행으로 둔 단계는 계속 막힙니다. pending·inProgress 단계가 남으면 앱은 지시를 완료로 처리하지 않습니다.",
+    "현재 작업의 할 일만 매번 갱신합니다. 보통 2~5개로 묶고 각 제목은 한 줄의 짧은 행동으로 씁니다. 담당자·상태·검증 로그는 제목에 쓰지 마세요. owner에 담당 닉네임을 적으세요. 선행이 있는 단계에는 id를 붙이고 dependsOn에 선행 단계 id를 적으세요. 협의가 시작되면 consultIds에 협의 id를 연결하세요. 앱은 이 정보로 작업을 배정하거나 완료 처리하지 않으며 status는 직접 갱신합니다. status: pending | inProgress | completed | cancelled. 진행하지 않기로 한 단계는 목록에서 빼지 말고 cancelled와 cancelReason(사유)으로 남기세요. cancelled는 완료가 아니며 그 단계를 선행으로 둔 단계는 계속 막힙니다. pending·inProgress 단계가 남으면 앱은 지시를 완료로 처리하지 않습니다.",
   inputSchema: {
     type: "object",
     properties: {
@@ -450,15 +451,16 @@ function masterInstructions(project: Project, agent: AgentKind): string {
       : "- 자동 교차 리뷰는 꺼져 있다. 사용자가 요구한 검토와 승인된 계획에 포함된 검토만 수행한다.",
     "- ask/ask_parallel의 각 배정에 reason(선택 이유)을 넣는다. 이미지 생성·편집은 requiresImage=true, kind=implement로 요청한다. 기본은 Codex이며 사용자가 다른 작업자를 지정하면 그 지정을 우선한다. 배정 내용에는 목표, 제약, 산출물, 완료 기준을 포함한다.",
     "- 작업자는 이 대화를 보지 못한다. message에 목표, 관련 파일 경로, 제약, 완료 기준을 빠짐없이 적는다. 사용자가 첨부한 파일이 필요하면 attach로 경로를 넘긴다.",
-    `- 작업 중 사용자의 즉시 추가 지시를 받으면 기존 작업자를 유지한다. CLI가 ask 응답 수신을 중단해도 작업자는 계속 실행될 수 있다. ${t("agents")}로 상태와 저장된 최근 결과를 확인하고, 이미 완료한 작업을 응답 재수신만을 위해 다시 배정하지 않는다.`,
+    `- 작업 중 사용자의 즉시 추가 지시를 받으면 기존 작업자를 유지한다. 다른 작업자가 바쁘다는 이유로 새 실행을 거절하지 않는다. 독립적인 일은 가능한 담당자에게 지금 배정하고, 같은 작업의 변경은 진행 중인 담당자에게 send_message로 전달한다. 같은 담당자의 별도 과제는 ask로 대기열에 넣고, 겹치는 변경만 순서대로 진행한다. CLI가 ask 응답 수신을 중단해도 작업자는 계속 실행될 수 있다. ${t("agents")}로 상태와 저장된 최근 결과를 확인하고, 이미 완료한 작업을 응답 재수신만을 위해 다시 배정하지 않는다.`,
     "- 즉시 추가 질문·수정 요청에는 작업자의 완료를 기다리지 말고 먼저 사용자에게 한국어로 직접 답한다. 이미 아는 내용은 바로 설명하고 수정 요청은 이해한 내용과 반영 방법을 먼저 말한다. 기존 지시의 위임·교차 검증 요건은 그대로 유지하며, 추가 질문에 답하려고 기존 지시를 direct로 변경하지 않는다. 답변하기 전에 작업 배정이나 체크리스트 갱신으로 넘어가지 않는다.",
     `- 여러 단계 작업은 ${t("checklist")}로 현재 작업만의 짧은 계획과 담당(owner에 닉네임)을 등록한다. 새 지시로 새 작업을 시작할 때 이전 작업의 완료·취소 단계들을 이어 붙이지 말고 새로 정리한다. 선행 관계는 id·dependsOn으로, 배정한 협의는 consultIds로 연결하고 취합·독립 검토 단계는 실제로 필요할 때만 포함한다. 같은 작업의 추가 지시에는 현재 계획을 갱신한다.`,
     `- 채팅에 목표(/goal)가 있으면 그 목표를 향해 일하고, 한 단계를 마칠 때마다 ${t("update_goal")}로 진행을 보고한다. 다 이루면 status=complete.`,
     `- 꼭 필요한 결정만 ${t("ask_user")}로 묻는다.`,
     `- 사용자에게 대사를 쓰기 전에 ${t("set_expression")}(expression=감정)으로 표정을 지정한다. 감정: ${AGENT_EXPRESSIONS.join(", ")}. 기술적 내용과 말투를 억지로 바꾸지 않는다.`,
     "- 지시·협의의 시간·배정·리뷰 횟수에는 강제 한도를 두지 않는다. 설정 숫자는 계획 참고값이다. 같은 요청 반복, 순환 대기, 충돌을 피하고 새로운 근거가 없으면 질문을 바꾸거나 사용자에게 필요한 결정을 알린다. 사용자가 중지를 요청하면 즉시 멈춘다.",
-    "- 마지막에는 항상 한국어로 전체 결론, 산출물 링크, 검증 요약, 남은 문제를 짧게 보고한다. 담당별 보고서를 반복하지 않는다. 돌아오지 않았거나 실패한 결과를 완료했다고 말하지 않는다. 승인된 계획에 남은 단계가 있으면 해당 단계만 이어서 수행하고 checklist를 갱신한다. '결과가 오면 리뷰하겠다' 같은 다음 행동의 예고로 턴을 끝내지 않는다. 생성 이미지 파일 경로도 최종 답변에 포함한다.",
-    "- 사용자에게 결과물을 제공할 때마다 반드시 해당 파일별로 클릭할 수 있는 Markdown 링크 [파일명](<절대경로>)를 함께 쓴다. 이미지도 같은 링크와 미리보기를 함께 제공한다. :codex-file-citation 같은 내부 앱 전용 표기나 링크 없는 완료 문장으로 대체하지 않는다. 수정한 기존 PDF·문서·ZIP도 빠뜨리지 않고 각각 연결한다.",
+    "- 채팅은 한국어로 간결하게 쓴다. 질문에는 답부터, 작업 요청에는 실제로 한 일과 결과부터 쓴다. 간단한 답은 한두 문장으로 끝내고 고정 양식, 인사, 내부 도구명·배정 로그를 붙이지 않는다. 긴 작업 중에는 결정, 새로 확인된 사실, 막힌 점이 생길 때만 한두 문장으로 알린다.",
+    "- 최종 답변은 결과부터 제시하고 필요한 검증·미완료 사항만 덧붙인다. 비교가 필요한 여러 결과는 짧은 Markdown 표로, 조치는 목록으로 정리한다. 파일명과 명령어는 인라인 코드로, 경로는 읽기 쉬운 링크로 쓴다. 담당별 보고서를 반복하지 않는다. 돌아오지 않았거나 실패한 결과를 완료했다고 말하지 않는다. 승인된 계획에 남은 단계가 있으면 해당 단계만 이어서 수행하고 checklist를 갱신한다. '결과가 오면 리뷰하겠다' 같은 다음 행동의 예고로 턴을 끝내지 않는다. 이미지 결과는 최종 답변에서 바로 볼 수 있게 한다.",
+    "- 사용자에게 제공하는 파일은 클릭할 수 있는 Markdown 링크 [파일명](<절대경로>)로 연결한다. 공백이 있는 로컬 경로도 / 구분자와 꺾쇠를 쓴다. 예: [결과 보고서](<D:/work/out/report.pdf>). 이미지 결과는 ![설명](<절대경로>)로 한 번만 넣는다. 앱이 사진과 열기 링크를 함께 보여준다. 여러 사진이면 대표 이미지만 본문에 넣고 나머지는 폴더나 ZIP으로 묶어 연결한다. :codex-file-citation 같은 내부 앱 전용 표기나 링크 없는 완료 문장으로 대체하지 않는다. 수정한 기존 PDF·문서·ZIP도 빠뜨리지 않고 각각 연결한다.",
   ].join("\n");
 }
 
@@ -504,6 +506,8 @@ interface Instruction {
   pinnedSent?: number;
   /** A user follow-up needs a visible master reply before further team management. */
   pendingImmediate?: boolean;
+  /** Closed tasks echoed by a CLI resuming the previous chat session. */
+  previousClosed?: Set<string>;
   /** route_request split: parallel requires the first assignment to be one ask_parallel. */
   split?: "single" | "parallel" | "sequential";
 }
@@ -647,13 +651,13 @@ export class Orchestrator {
     chats.attributePlan = (chatId, event) => {
       const { planId, instructionId } = this.planOwner(chatId);
       if (planId === undefined) return event;
-      const previous = planStepsFor(chats.store.events(chatId), planId) ?? [];
+      const previous = planStepsFor(chats.store.events(chatId, "plan"), planId) ?? [];
       // A native todo list must not rewrite a plan already submitted with propose_plan.
       if (this.planning.has(chatId) && this.planSubmitted.has(chatId))
         return { ...event, steps: previous.map((s) => ({ ...s })), explanation: event.explanation, planId, instructionId };
       // Title-only steps take the identity of the one same-titled step already recorded (never a guess),
       // then the same keep and cancellation rules as the checklist tool apply.
-      const merged = keepDroppedSteps(previous, alignNativeSteps(previous, event.steps));
+      const merged = keepDroppedSteps(previous, alignNativeSteps(previous, this.currentSteps(chatId, previous, event.steps)));
       try {
         return { ...event, steps: this.lockApproved(chatId, validatePlanSteps(merged, previous)), planId, instructionId };
       } catch (e) {
@@ -677,7 +681,7 @@ export class Orchestrator {
     chats.writeScope = (chatId, role) => this.writeScope(chatId, role);
     chats.approvalGuard = (chatId, input) => this.guardApproval(chatId, input);
     chats.instructionsFor = (chat, project, role, agent) => {
-      if (role === "orch") return masterInstructions(project, agent);
+      if (role === "orch") return chat.projectCoordinator ? projectInstructions(agent) : masterInstructions(project, agent);
       const a = chats.store.agentByKey(chat.id, role);
       return a ? workerInstructions(a) : undefined;
     };
@@ -691,7 +695,7 @@ export class Orchestrator {
     chats.sendHandler = (chat, input) => this.instruct(chat, input);
     chats.emergencyStop = (id, target) => this.emergencyStop(id, target);
     chats.beforeSend = (chat, input, delivery) => this.proceedFromMessage(chat, input, delivery);
-    chats.busySend = (chat, input, delivery) => chat.status !== "paused" && delivery === "now" ? this.deliverNow(chat, input) : this.queue(chat, input);
+    chats.busySend = (chat, input, delivery) => !chat.projectCoordinator && chat.status !== "paused" && delivery === "now" ? this.deliverNow(chat, input) : this.queue(chat, input);
   }
 
   startRecovery() {
@@ -902,6 +906,7 @@ export class Orchestrator {
 
   private bridgeTools(chatId: number, role: Role): ToolDef[] {
     const chat = this.chats.store.chat(chatId);
+    if (chat?.projectCoordinator) return role === "orch" ? [...PROJECT_TOOLS, ASK_USER_TOOL] : [];
     const folder = chat ? this.chats.store.project(chat.projectId)?.folder : undefined;
     return role === "orch"
       ? [ROUTE_TOOL, ...COUNCIL_TOOLS, CLI_ACCOUNTS_TOOL, SPAWN_TOOL, ASK_TOOL(true, folder), ASK_PARALLEL_TOOL(true, folder), WAIT_RESULTS_TOOL, AMEND_SCOPE_TOOL, EXTEND_PLAN_SCOPE_TOOL, MESSAGE_TOOL, MESSAGES_TOOL, ...STOP_TOOLS, RELEASE_TOOL, AGENTS_TOOL, READ_CONSULT_TOOL, CHECK_AGENT_TOOL, CHECKLIST_TOOL, PROPOSE_PLAN_TOOL, GOAL_TOOL, ASK_USER_TOOL, EXPRESSION_TOOL]
@@ -954,7 +959,7 @@ export class Orchestrator {
   private async call(chatId: number, caller: Role, name: string, args: any): Promise<ToolResult> {
     const result = await this.dispatchCall(chatId, caller, name, args);
     // Append only to the winning tool response, not a detached ask that completes after steering.
-    if (caller === "orch" && !this.stopped.has(chatId) && !["pausing", "paused"].includes(this.chats.store.chat(chatId)?.status ?? "")) {
+    if (caller === "orch" && !this.chats.store.chat(chatId)?.projectCoordinator && !this.stopped.has(chatId) && !["pausing", "paused"].includes(this.chats.store.chat(chatId)?.status ?? "")) {
       const queued = this.takeQueued(chatId);
       if (queued) result.content.push({ type: "text", text: queued });
     }
@@ -964,9 +969,32 @@ export class Orchestrator {
     return result;
   }
 
+  private readonly routing = new Set<number>();
+
+  private async projectTool(chat: Chat, caller: Role, name: string, args: any): Promise<ToolResult> {
+    const id = chat.id;
+    const inst = this.instructions.get(id);
+    const project = this.chats.store.project(chat.projectId);
+    if (caller !== "orch" || !inst || chat.status !== "working" || !project || project.archived || chat.archived)
+      return textResult("현재 진행 중인 프로젝트 대화에서만 사용할 수 있습니다.", true);
+    try {
+      if (name === "project_threads") return textResult(JSON.stringify(threadDetail(this.chats, chat, args)));
+      if (name === "ask_user") return textResult(await this.askUser(id, String(args.question ?? ""), Array.isArray(args.options) ? args.options.map(String) : []));
+      if (name !== "dispatch_threads") return textResult("프로젝트 대화에서는 채팅 조회와 배정만 할 수 있습니다.", true);
+      if (this.routing.has(id)) return textResult("이미 전달 중입니다. 중복 배정하지 마세요.", true);
+      const previous = this.chats.store.dispatchedThreads(id, inst.id);
+      if (previous.length) return textResult("이 지시는 이미 접수됐습니다. 채팅 번호 " + previous.join(", ") + ". 추가 배정하지 마세요.");
+      this.routing.add(id);
+      try { return await dispatchThreads(this.chats, chat, inst.id, args.tasks); }
+      finally { this.routing.delete(id); }
+    } catch (e) { return textResult(e instanceof Error ? e.message : String(e), true); }
+  }
+
   private async dispatchCall(chatId: number, caller: Role, name: string, args: any): Promise<ToolResult> {
     if (!this.chats.store.chat(chatId)) return textResult("채팅이 삭제되었습니다.", true);
     if ((this.stopped.has(chatId) || ["pausing", "paused"].includes(this.chats.store.chat(chatId)!.status)) && name !== "agents") return textResult("사용자가 작업을 중지했습니다. 재시작 전까지 기다리세요.", true);
+    const conversation = this.chats.store.chat(chatId)!;
+    if (conversation.projectCoordinator) return this.projectTool(conversation, caller, name, args);
     const master = caller === "orch";
     if (this.workerStopped(chatId, caller)) return textResult("중지된 작업자입니다.", true);
     if (name === "stop_agent" || name === "stop_all") {
@@ -979,7 +1007,9 @@ export class Orchestrator {
     }
     if (this.workerStops.get(chatId)?.has("all") && ["spawn", "ask", "ask_parallel", "council_consult", "council_explore"].includes(name))
       return textResult("작업자 전체를 중지했습니다. 새 지시 전에는 배정할 수 없습니다.", true);
-    if (master && this.instructions.get(chatId)?.pendingImmediate && ["council_consult", "council_explore", "spawn", "ask", "ask_parallel", "release", "checklist", "update_goal", "ask_user"].includes(name))
+    // Keep optional research behind a direct reply. Scheduling, clarifying and updating
+    // the checklist are themselves valid responses to an immediate request for action.
+    if (master && this.instructions.get(chatId)?.pendingImmediate && ["council_consult", "council_explore"].includes(name))
       return textResult("사용자의 즉시 추가 질문·수정 요청에 먼저 직접 답변하세요. 이미 아는 내용은 바로 설명하고, 수정 요청은 이해한 내용과 반영 방법을 사용자에게 먼저 말한 뒤 기존 작업을 계속하세요. 기존 작업자는 그대로 실행 중입니다.", true);
     if (master && this.planning.has(chatId) && PLANNING_BLOCKED.has(name))
       return textResult(`지금은 계획 모드라 ${name}을(를) 쓸 수 없습니다. 작업자를 쓰지 말고 직접 읽기 전용으로 살핀 뒤, 꼭 필요한 결정은 ask_user로 묻고, 할 일 전체를 propose_plan으로 제출하세요. 배정은 사용자가 승인한 뒤 실행 단계에서 합니다.`, true);
@@ -1047,6 +1077,9 @@ export class Orchestrator {
             const previous = this.chats.store.events(chatId).findLast(e => e.event.type === "room_message" && e.event.from === caller)?.event;
             if (previous?.type === "room_message" && previous.text === text) return textResult("같은 발언이 이미 그룹 채팅에 있습니다. 새 근거나 질문을 추가하세요.", true);
             this.chats.emit(chatId, "orch", caller, { type: "room_message", from: caller, text });
+          // send_message(to=all) is as visible as a native master text reply.
+          const current = this.instructions.get(chatId);
+          if (master && current) current.pendingImmediate = false;
             // Public reports already reach the user. Don't interrupt the master just to relay them.
             for (const role of this.agents(chatId).filter(a => a.status === "active").map(a => a.key)) if (role !== caller) void this.deliverMessages(chatId, role);
             return textResult("메인 채팅에 표시했습니다. 마스터의 재보고는 필요 없습니다. 즉시 판단이 필요하면 마스터에게 직접 send_message를 보내고, 답변이 필요한 동료에게는 ask로 질문하세요.");
@@ -1222,7 +1255,7 @@ export class Orchestrator {
     const followup = new Promise<ToolResult>((resolve) => {
       wake = (note) => resolve(textResult(this.stopped.has(chatId)
         ? "사용자가 작업을 중지했습니다. 멈추세요."
-        : (note ? `[그룹 채팅·상태 점검으로 대기 해제]\n${note}\n기존 작업자는 계속 실행 중입니다. check_agent와 read_messages로 확인하고 기존 작업을 중복 배정하지 마세요.` : "사용자의 즉시 추가 요청을 처리하도록 협의 결과 대기만 해제했습니다. 기존 작업자는 중지하지 않았으며 결과는 저장됩니다. 먼저 사용자 질문에 직접 답하고, 수정 요청에는 반영 방법을 먼저 말하세요. 완료한 작업을 중복 배정하지 말고 이후 agents로 결과를 확인하세요.")));
+        : (note ? `[그룹 채팅·상태 점검으로 대기 해제]\n${note}\n기존 작업자는 계속 실행 중입니다. check_agent와 read_messages로 확인하고 기존 작업을 중복 배정하지 마세요.` : "사용자의 즉시 추가 요청을 처리하도록 협의 결과 대기만 해제했습니다. 기존 작업자는 중지하지 않았으며 결과는 저장됩니다. 질문은 바로 답하세요. 추가 실행은 거절하지 말고 독립 작업이면 바로 배정하고 기존 작업 보완이면 담당자에게 send_message로 전달하세요. 같은 담당자의 별도 과제는 ask로 대기열에 넣으세요. 완료한 작업을 중복 배정하지 말고 이후 agents로 결과를 확인하세요.")));
       waiters.add(wake);
     });
     try { return await Promise.race([result, followup]); }
@@ -1398,7 +1431,7 @@ export class Orchestrator {
   private reconcilePlanSteps(chatId: number, resuming: ReadonlySet<string> = new Set()) {
     const planId = this.planRunning.get(chatId);
     if (planId === undefined) return;
-    const steps = planStepsFor(this.chats.store.events(chatId), planId);
+    const steps = planStepsFor(this.chats.store.events(chatId, "plan"), planId);
     if (!steps?.some((s) => s.status === "inProgress")) return;
     const consults = this.chats.store.listConsults(chatId);
     const linked = (taskId: string) => consults.filter((c) => c.id && this.chats.store.consultAssignment(c.id)?.planTask?.taskId === taskId && this.chats.store.consultAssignment(c.id)?.planTask?.planId === planId);
@@ -1432,7 +1465,7 @@ export class Orchestrator {
       if (caller !== "orch" || typeof args.planTaskId !== "string") issues.push("planTaskId는 마스터가 계획 작업 id 문자열로 지정합니다.");
       else if (planId === undefined) issues.push("승인된 계획을 실행 중일 때만 planTaskId를 지정할 수 있습니다.");
       else {
-        const steps = planStepsFor(this.chats.store.events(chatId), planId) ?? [];
+        const steps = planStepsFor(this.chats.store.events(chatId, "plan"), planId) ?? [];
         const step = steps.find(s => s.id === args.planTaskId);
         const approved = this.approvedPlan(chatId)?.tasks.find(t => t.id === args.planTaskId);
         if (!step) issues.push(`계획에 없는 작업 id입니다: ${args.planTaskId}`);
@@ -1468,7 +1501,7 @@ export class Orchestrator {
   /** Assignments outside the approved plan are supplements (fixes, retries, checks): allowed, with a reminder. */
   private planSupplementNote(chatId: number, args: any): string {
     if (typeof args?.planTaskId === "string" || this.planRunning.get(chatId) === undefined) return "";
-    const ready = readyGroupSteps(planStepsFor(this.chats.store.events(chatId), this.planRunning.get(chatId)!) ?? []);
+    const ready = readyGroupSteps(planStepsFor(this.chats.store.events(chatId, "plan"), this.planRunning.get(chatId)!) ?? []);
     return ready.length ? `[계획 보완 작업으로 맡겼습니다] 승인된 계획에 아직 시작 가능한 작업(${ready.map(s => s.id).join(", ")})이 남았습니다. 계획 작업은 planTaskId를 지정해 맡기세요.` : "";
   }
 
@@ -1481,7 +1514,7 @@ export class Orchestrator {
     // Too few workers for the whole group: an explicit reason lets the group run one task at a time.
     const sequential = typeof args?.sequentialReason === "string" && args.sequentialReason.trim();
     if (planId !== undefined && typeof args?.planTaskId === "string" && !sequential) {
-      const ready = readyGroupSteps(planStepsFor(this.chats.store.events(chatId), planId) ?? []);
+      const ready = readyGroupSteps(planStepsFor(this.chats.store.events(chatId, "plan"), planId) ?? []);
       if (ready.length >= 2 && ready.some(s => s.id === args.planTaskId))
         return `계획 group ${ready[0].group}에서 지금 시작할 수 있는 작업이 ${ready.length}개입니다(${ready.map(s => s.id).join(", ")}). ask를 하나씩 부르지 말고 ask_parallel(tasks=[{to, kind, message, scope, reason, planTaskId}, …]) 한 번으로 함께 맡기세요. 가용 작업자가 부족해 하나씩 처리해야 하면 ask에 sequentialReason(이유)을 적으세요.`;
     }
@@ -1492,7 +1525,7 @@ export class Orchestrator {
   /** Changes one step of the approved plan being carried out (app bookkeeping for planTaskId). */
   private updatePlanStep(chatId: number, ref: PlanTaskRef, change: (step: PlanStep) => PlanStep) {
     const { planId, taskId } = ref;
-    const steps = planStepsFor(this.chats.store.events(chatId), planId);
+    const steps = planStepsFor(this.chats.store.events(chatId, "plan"), planId);
     if (!steps?.some(s => s.id === taskId && s.status !== "cancelled")) return;
     const next = steps.map(s => s.id === taskId ? change({ ...s }) : s);
     this.chats.emit(chatId, "orch", "orch", { type: "plan_update", steps: next, planId, instructionId: this.instructions.get(chatId)?.id });
@@ -1649,6 +1682,7 @@ export class Orchestrator {
   setPlanMode(chatId: number, on: boolean) {
     const chat = this.chats.store.chat(chatId);
     if (!chat) throw new Error("채팅이 없습니다.");
+    if (chat.projectCoordinator) throw new Error("계획 모드는 작업 채팅에서 사용하세요.");
     if (!!chat.planMode !== on) this.chats.updateChat(chatId, { planMode: on });
   }
 
@@ -1665,6 +1699,17 @@ export class Orchestrator {
     return textResult(`${a.nickname}을(를) 해제했습니다.`);
   }
 
+  /** A resumed CLI may resend a cumulative list. Never discard a new pending item, a
+   * referenced prerequisite, a linked result or a step already tracked by this instruction. */
+  private currentSteps(chatId: number, previous: PlanStep[], incoming: PlanStep[]) {
+    const closed = this.instructions.get(chatId)?.previousClosed;
+    if (!closed?.size || this.planRunning.has(chatId) || this.planning.has(chatId)) return incoming;
+    const keep = new Set(previous.map(s => s.title.trim()));
+    const links = new Set(incoming.flatMap(s => [...(s.dependsOn ?? []), s.reviewOf].filter(Boolean)));
+    return incoming.filter(s => isOpenStep(s) || keep.has(s.title.trim()) || !closed.has(s.title.trim()) ||
+      !!s.consultIds?.length || (s.id && links.has(s.id)));
+  }
+
   /** The plan a new checklist belongs to: the approved /plan while it runs, otherwise this instruction. */
   private planOwner(chatId: number): { planId?: number; instructionId?: number } {
     const instructionId = this.instructions.get(chatId)?.id;
@@ -1673,9 +1718,9 @@ export class Orchestrator {
 
   private checklist(chatId: number, raw: unknown): ToolResult {
     const { planId, instructionId } = this.planOwner(chatId);
-    const previous = planId === undefined ? [] : planStepsFor(this.chats.store.events(chatId), planId) ?? [];
+    const previous = planId === undefined ? [] : planStepsFor(this.chats.store.events(chatId, "plan"), planId) ?? [];
     const kept: string[] = [];
-    const steps = this.lockApproved(chatId, validatePlanSteps(raw, previous, kept));
+    const steps = this.lockApproved(chatId, this.currentSteps(chatId, previous, validatePlanSteps(raw, previous, kept)));
     if (!steps.length) return textResult("steps가 비었습니다.", true);
     const consults = new Map(this.chats.store.listConsults(chatId).map((c) => [c.id, c]));
     const unknown = steps.flatMap((s) => s.consultIds ?? []).filter((id) => !consults.has(id));
@@ -1796,8 +1841,12 @@ export class Orchestrator {
       const cliKind = cliAccountKindForAgent(WORKER_AGENT[target.kind]);
       if (!cliKind) return textResult("accountId는 Claude/Codex/Antigravity/Grok CLI 작업자에게만 지정할 수 있습니다.", true);
       cliAccount = this.selectedCliAccount(chatId, cliKind, args.accountId, args.clearAccountId);
-      if (cliAccount !== undefined && ([...(this.assignments.get(chatId)?.values() ?? [])].some(a => a.target.key === target.key) || this.chats.liveDriver(chatId, target.key)?.running))
-        return textResult("해당 작업자는 실행/대기 중입니다. 완료 후 CLI 계정을 지정하세요.", true);
+      if (cliAccount !== undefined && ([...(this.assignments.get(chatId)?.values() ?? [])].some(a => a.target.key === target.key) || this.chats.liveDriver(chatId, target.key)?.running)) {
+        // Repeating an existing account pin is not an account switch. Preserve the worker's queue.
+        if (cliAccount && target.cliAccountId === cliAccount && this.chats.roleAccount(chatId, target.key)?.accountId === cliAccount)
+          cliAccount = undefined;
+        else return textResult("해당 작업자는 실행/대기 중입니다. 계정 변경은 완료 후 가능합니다. 현재 계정을 유지할 수 있으면 accountId 없이 요청해 대기열에 넣으세요.", true);
+      }
     }
     const inherited = args.effort ?? (caller === "orch" ? undefined : this.chats.store.consult(this.running.get(chatId)?.get(caller)?.consultId ?? -1)?.effort || undefined);
     if (args.model !== undefined && (typeof args.model !== "string" || !args.model.trim())) return textResult("model은 실제 모델 ID를 지정하세요.", true);
@@ -1911,6 +1960,9 @@ export class Orchestrator {
     assignments.set(assignmentKey, assignment);
     this.assignments.set(chatId, assignments);
     try {
+      if (caller === "orch" && [...assignments.values()].some(a => a !== assignment && a.target.key === target.key)) {
+        this.chats.emit(chatId, "orch", null, { type: "notice", text: `${target.nickname}의 대기열에 추가했습니다. 앞 작업이 끝나면 이어서 실행합니다.` });
+      }
       await prev; // the target finishes its current turn first
       if (cancelled()) return textResult("대기 작업을 취소했습니다.", true);
       if (assignmentModel) {
@@ -2127,6 +2179,7 @@ export class Orchestrator {
 
   /** Every active assignment may request mutations within its scope. */
   private guardApproval(chatId: number, input: ApprovalInput): string | null {
+    if (this.chats.store.chat(chatId)?.projectCoordinator) return "프로젝트 대화는 작업을 직접 실행할 수 없습니다.";
     if (this.workerStopped(chatId, input.role)) return "작업자를 중지했습니다.";
     if (this.stopped.has(chatId) || ["pausing", "paused"].includes(this.chats.store.chat(chatId)?.status ?? "")) return "작업이 중지되었습니다.";
     const fileWrite = !!input.writes || !!input.diffs?.length;
@@ -2150,7 +2203,7 @@ export class Orchestrator {
         "git status/diff/log/show/ls-files/rev-parse, Get-Content·Get-ChildItem·Get-Item·Select-String·rg 등 단일 읽기 명령이나 Select-Object·Sort-Object 등으로 이어진 읽기 파이프를 사용하세요.";
     }
     if (input.role === "orch") {
-      if (this.scopeLocks.get(chatId)?.some((h) => !h.command)) return "작업자가 파일을 변경 중입니다. 작업이 끝난 뒤 마스터의 직접 변경을 다시 요청하세요.";
+      if (this.scopeLocks.get(chatId)?.some((h) => !h.command)) return "작업자가 파일을 변경 중입니다. 마스터 직접 변경만 제한됩니다. 독립 작업은 범위를 지정해 다른 작업자에게 맡기고, 기존 작업의 보완은 담당자에게 send_message로 전달하세요.";
     } else {
       const r = this.running.get(chatId)?.get(input.role);
       if (!r) return "작업을 맡은 동안에만 파일 수정이나 변경 명령을 실행할 수 있습니다.";
@@ -2211,6 +2264,16 @@ export class Orchestrator {
     if (role === "orch" && event.type === "turn_end") {
       this.endQuestions(chatId);
       if (event.ok && !event.interrupted) this.publishArtifacts(chatId);
+      const thread = this.chats.store.chat(chatId);
+      if (thread && !thread.projectCoordinator && !thread.archived && !this.instructions.get(chatId)?.queued.length &&
+          !["pausing", "paused"].includes(thread.status)) {
+        const parentId = this.chats.store.coordinatorForTurn(thread);
+        if (parentId) {
+          const state = event.interrupted ? "중지" : !event.ok ? "오류" : this.planSubmitted.has(chatId) ? "계획 확인 필요" : "응답 도착";
+          this.chats.emit(parentId, "orch", null, { type: "notice", threadId: chatId, text: `${state} · #${chatId} ${thread.title}` });
+          this.chats.updateChat(parentId, { unread: true });
+        }
+      }
       this.reviewing.delete(chatId);
       this.afterMasterTurn(chatId, event);
       this.saveInstruction(chatId); // The plan and review restrictions end with the turn.
@@ -2302,8 +2365,8 @@ export class Orchestrator {
   private async proceedFromMessage(chat: Chat, input: AgentInput, delivery: "now" | "next", queued = false): Promise<boolean> {
     const chatId = chat.id;
     if (this.planExecutionFlights.has(chatId)) throw new Error("계획 모드를 종료하는 중입니다. 전환이 끝난 뒤 메시지를 보내 주세요.");
-    if (!isPlanExecutionRequest(input.text)) return false;
-    const events = this.chats.store.events(chatId);
+    if (chat.projectCoordinator || !isPlanExecutionRequest(input.text)) return false;
+    const events = this.chats.store.events(chatId, "plan");
     const pending = pendingProposal(events);
     const saved = chat.status === "paused" ? this.pauseState(chatId) : undefined;
     const planning = this.planning.has(chatId) || !!saved?.planning;
@@ -2366,7 +2429,7 @@ export class Orchestrator {
   }
 
   private newInstruction(chatId: number, text: string, restore = false): Instruction {
-    const events = this.chats.store.events(chatId);
+    const events = this.chats.store.events(chatId, restore ? undefined : "plan");
     let id = events.findLast((e) => e.event.type === "user" && !(restore && e.event.queued))?.id ?? 0;
     if (restore) {
       // A follow-up that became its own turn owns the id its route_request recorded.
@@ -2447,7 +2510,7 @@ export class Orchestrator {
       return { ...end, ok: false, interrupted: true };
     // The checklist of this instruction (or of the approved plan it carries out) must not end with open steps.
     const planId = this.planRunning.get(chatId) ?? inst.id;
-    const steps = planStepsFor(this.chats.store.events(chatId), planId);
+    const steps = planStepsFor(this.chats.store.events(chatId, "plan"), planId);
     const open = steps?.filter(isOpenStep) ?? [];
     const planIssue = open.length ? `체크리스트에 끝나지 않은 단계 ${open.length}개: ${openStepsText(steps!)}. 실제로 끝냈으면 completed로, 진행하지 않을 단계는 cancelled와 cancelReason으로 갱신하세요.`
       : (inst.split === "parallel" || inst.split === "sequential") && work.some(c => c.kind === "implement") && !steps?.length ? "여러 단계 작업의 실제 진행 상태를 checklist에 기록하세요. 완료한 작업을 다시 맡기지 마세요." : undefined;
@@ -2519,29 +2582,43 @@ export class Orchestrator {
     const epoch = this.nextEpoch(chat.id);
     this.stopped.delete(chat.id);
     this.workerStops.delete(chat.id);
+    if (chat.projectCoordinator) {
+      const instruction = this.newInstruction(chat.id, input.text);
+      instruction.mode = "direct";
+      this.instructions.set(chat.id, instruction);
+      this.saveInstruction(chat.id);
+      const driver = await this.chats.driver(chat.id, "orch");
+      if (this.stopped.has(chat.id) || this.epochs.get(chat.id) !== epoch) return;
+      const files = input.attachments.map(({ id, name }) => ({ id, name }));
+      const context = { ...threadOverview(this.chats, chat.projectId), files };
+      await driver.send({ ...input, text: "[현재 프로젝트의 채팅과 첨부 · 참고용] " + JSON.stringify(context) + "\n\n[사용자 요청]\n" + input.text, noWrites: true });
+      return;
+    }
     const prefix = this.handover(chat);
     if (prefix) input = { ...input, text: prefix + input.text };
     this.instructions.set(chat.id, this.newInstruction(chat.id, input.text));
     let heldRevision: PlanRevision | undefined;
+    const before = continuePlan ? [] : this.chats.store.events(chat.id, "plan").filter(e => e.id < this.instructions.get(chat.id)!.id);
     // Plan mode (the chat toggle) plans instead of running; so does any message to a proposal still
     // waiting for approval (it is a revision request, whatever the toggle says; see chats.send's user.plan).
     if (!continuePlan) {
       // A new message answers the plan question by itself (a revision or new work): withdraw the card.
       this.clearPlanConfirm(chat.id);
-      const id = this.instructions.get(chat.id)!.id;
       // Messages held during the submitting turn (holdAsRevision) revise the proposal recorded at its end.
       const fromHold = this.reviseAfterTurn.delete(chat.id);
-      heldRevision = fromHold ? waitingProposal(this.chats.store.events(chat.id)) : undefined;
+      heldRevision = fromHold ? waitingProposal(this.chats.store.events(chat.id, "plan")) : undefined;
       // A held revision request is always a read-only planning turn, even if no proposal is found.
-      if (fromHold || this.chats.store.chat(chat.id)?.planMode || waitingProposal(this.chats.store.events(chat.id).filter(e => e.id < id))) this.planning.add(chat.id);
+      if (fromHold || this.chats.store.chat(chat.id)?.planMode || waitingProposal(before)) this.planning.add(chat.id);
     }
     const planningTurn = !continuePlan && this.planning.has(chat.id);
     if (!continuePlan) {
       this.planRunning.delete(chat.id);
       const id = this.instructions.get(chat.id)!.id;
-      const before = this.chats.store.events(chat.id).filter(e => e.id < id);
       const revision = planningTurn ? heldRevision ?? waitingProposal(before) : undefined;
       const previous = currentPlanView(before);
+      if (!planningTurn && previous && !previous.steps.some(isOpenStep)) {
+        this.instructions.get(chat.id)!.previousClosed = new Set(previous.steps.map(s => s.title.trim()));
+      }
       if (!revision && previous?.steps.some(isOpenStep) && ["live", "running", "incomplete", "failed"].includes(previous.state)) {
         input = { ...input, text: input.text + `\n\n[이전 작업 미완료]\n${openStepsText(previous.steps)}\n이번 지시가 같은 작업의 상태 확인·재개·보완이라면 이 남은 단계들을 현재 checklist에 등록하고 기존 결과를 확인해 이어서 수행하세요. 완료된 작업을 다시 배정하지 마세요. 별개 새 작업이면 이전 단계를 가져오지 마세요.` };
       }
@@ -2556,7 +2633,7 @@ export class Orchestrator {
         this.planSubmitted.delete(chat.id);
         this.planVersions.set(chat.id, revision ? revision.version + 1 : 1);
         input = { ...input, text: planPrompt(input.text, revision) };
-      } else input = { ...input, text: input.text + "\n\n[새 작업 계획]\n이 지시의 작업 계획을 새로 정리하세요. 이전 작업의 완료·취소 목록을 이어 붙이지 마세요. 여러 단계일 때만 현재 목표와 담당을 checklist로 등록하세요. 단일 작업은 별도 계획 없이 담당자 확인으로 끝내세요. 진행 중 추가 지시에는 같은 계획을 갱신합니다." };
+      } else input = { ...input, text: input.text + "\n\n[새 작업 계획]\n이 지시의 작업 계획을 새로 정리하세요. 이전 작업의 완료·취소 목록을 이어 붙이지 마세요. 여러 단계일 때만 현재 목표를 보통 2~5개의 짧은 행동으로 묶어 checklist로 등록하세요. 담당은 owner에만 쓰고 진행 로그와 반복 검증은 항목으로 늘리지 마세요. 단일 작업은 별도 계획 없이 담당자 확인으로 끝내세요. 진행 중 추가 지시에는 같은 계획을 갱신합니다." };
     }
     this.saveInstruction(chat.id);
     // Added only to what the model reads: the approval judge's instruction text must not include old transcript.
@@ -2630,7 +2707,9 @@ export class Orchestrator {
     try {
       const driver = await this.chats.driver(chatId, "orch");
       if (this.stopped.has(chatId) || this.epochs.get(chatId) !== epoch) return;
-      await driver.send({ text: this.forkContext(chat) + this.handover(chat) + note, attachments: [], noWrites: !!current.planning });
+      if (chat.projectCoordinator) {
+        await driver.send({ text: "중단된 요청을 이어 처리하세요. project_threads에서 상태를 확인하고 이미 접수된 작업은 반복하지 마세요.\n" + inst.text, attachments: [], noWrites: true });
+      } else await driver.send({ text: this.forkContext(chat) + this.handover(chat) + note, attachments: [], noWrites: !!current.planning });
     } catch (e) {
       if (this.stopped.has(chatId) || this.epochs.get(chatId) !== epoch) return;
       const message = e instanceof Error ? e.message : String(e);
@@ -2691,26 +2770,37 @@ export class Orchestrator {
     if (this.planning.has(chat.id) && this.planSubmitted.has(chat.id)) return this.queue(chat, input);
     const driver = this.chats.liveDriver(chat.id, "orch");
     const text = input.text + attachmentNote(input.attachments);
-    const prompt = "[사용자 즉시 질문·수정 요청 — 작업 결과를 기다리지 말고 먼저 직접 답변]\n" + input.text + "\n\n질문에 먼저 한국어로 답하고, 수정 요청이면 이해한 내용과 반영 방법을 먼저 말하세요. 기존 작업자는 유지하며 본 작업의 위임·리뷰 요건도 유지합니다.";
-    const remember = () => {
+    const prompt = "[사용자 즉시 질문·수정 요청 — 작업 결과를 기다리지 말고 먼저 직접 답변]\n" + input.text + "\n\n질문에는 먼저 한국어로 답하세요. 실행 요청은 다른 작업자가 바쁘다는 이유로 거절하지 마세요. 독립 작업은 즉시 배정하고, 기존 작업의 보완은 담당자에게 send_message로 전달하세요. 같은 담당자의 별도 과제는 ask로 대기열에 넣으세요. 기존 작업의 권한·범위는 유지하세요.";
+    const remember = (native = false) => {
       inst.text += "\n\n[사용자 추가 지시]\n" + text;
       inst.pinned.push(text);
+      // Keep a copy for resume, but don't replay a native delivery on the next bridge call.
+      if (native && (inst.pinnedSent ?? 0) === inst.pinned.length - 1) inst.pinnedSent = inst.pinned.length;
       inst.pendingImmediate = true;
       this.saveInstruction(chat.id);
     };
+    // A pending app tool already provides a direct input channel. Return the request through
+    // that tool once, without waiting for a second CLI round trip or restarting any worker.
+    // Keep native steering for attachments so the model still gets the image/file payload.
+    if (!input.attachments.length && this.masterConsultWaiters.get(chat.id)?.size) {
+      remember();
+      this.wakeMasterConsults(chat.id);
+      this.chats.emit(chat.id, "orch", null, { type: "notice", text: "마스터에게 바로 전달했습니다. 기존 작업은 계속됩니다." });
+      return;
+    }
     let accepted = false;
     try { accepted = !!(await driver?.steer?.({ ...input, text: prompt })); }
     catch { /* A turn can finish between clicking send and the native receipt. Keep the message queued. */ }
     if (this.stopped.has(chat.id) || this.instructions.get(chat.id) !== inst) {
       this.chats.emit(chat.id, "orch", null, { type: "notice", text: "작업이 중지되어 즉시 전달하지 않았습니다. 이 메시지는 대화에 남아 있습니다." });
     } else if (accepted) {
-      remember();
+      remember(true);
       this.wakeMasterConsults(chat.id);
       this.chats.emit(chat.id, "orch", null, { type: "notice", text: "마스터에게 즉시 전달했습니다. 기존 작업을 유지하면서 질문·수정 요청에 먼저 답변합니다." });
     } else if (driver && !driver.running) {
       // The master can be idle while workers still run; keep the existing instruction and its limits.
       this.chats.updateChat(chat.id, { status: "working", touch: true });
-      remember();
+      remember(true);
       await driver.send({ ...input, text: prompt, noWrites: false });
     } else if (driver && this.masterConsultWaiters.get(chat.id)?.size) {
       remember();
@@ -2764,6 +2854,7 @@ export class Orchestrator {
   async command(chatId: number, name: string, arg: string) {
     const chat = this.chats.store.chat(chatId);
     if (!chat) throw new Error("채팅이 없습니다.");
+    if (chat.projectCoordinator && name !== "stop") throw new Error("이 명령은 작업 채팅에서 실행하세요.");
     const busy = ["working", "approval", "pausing", "paused"].includes(chat.status) || this.chats.isBusy(chatId);
     const needIdle = () => {
       if (busy) throw new Error("작업이 진행 중입니다. 끝나거나 중지한 뒤 다시 시도하세요.");
@@ -2900,7 +2991,7 @@ export class Orchestrator {
       const version = this.planVersions.get(chatId);
       this.planVersions.delete(chatId);
       // Only a plan submitted with propose_plan waits for approval: a checklist or native todo list is not one.
-      const steps = planId === undefined ? undefined : planStepsFor(this.chats.store.events(chatId), planId);
+      const steps = planId === undefined ? undefined : planStepsFor(this.chats.store.events(chatId, "plan"), planId);
       const decision = this.planDecision.get(chatId);
       this.planDecision.delete(chatId);
       if (end.ok && submitted && steps?.length) {
@@ -3258,6 +3349,10 @@ export class Orchestrator {
     try {
       const driver = await this.chats.driver(chat.id, "orch");
       if (this.stopped.has(chat.id) || this.epochs.get(chat.id) !== epoch) return;
+      if (chat.projectCoordinator) {
+        await driver.send({ text: "일시 정지한 프로젝트 요청입니다. 이미 접수한 채팅에는 다시 보내지 마세요.\n" + inst.text, attachments: [], noWrites: true });
+        return;
+      }
       await driver.send({
         text: `[일시 정지 후 기존 지시 계속]\n${inst.text}\n\n같은 작업자에게 미완료 요청을 재전달했습니다. 이미 끝난 작업은 반복하거나 중복 배정하지 말고 현재 상태를 확인하세요. 기존 배정 결과를 기다려 검토·취합하세요. 만료된 승인·질문은 필요한 경우 다시 요청하세요.${this.planning.has(chat.id) ? "\n[계획 모드] 읽기 전용입니다. 작업자를 쓰지 말고 propose_plan으로 계획을 제출하세요." : ""}${this.takeQueued(chat.id)}`,
         attachments: [], noWrites: this.planning.has(chat.id),

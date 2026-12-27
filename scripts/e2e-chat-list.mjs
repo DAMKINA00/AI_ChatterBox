@@ -18,6 +18,9 @@ const project = store.createProject("순서 프로젝트", base, DEFAULT_SETTING
 const other = store.createProject("다른 프로젝트", base, DEFAULT_SETTINGS);
 const a = store.createChat(project.id, "첫 번째 대화"), b = store.createChat(project.id, "두 번째 대화"), c = store.createChat(project.id, "세 번째 대화");
 const foreign = store.createChat(other.id, "외부 대화");
+for (const chat of [a, b]) store.addEvent(chat.id, "orch", "orch", {
+  type: "plan_update", planId: chat.id, steps: [{ title: "현재 할 일 " + chat.id, status: "inProgress" }],
+});
 store.close();
 const env = { ...process.env, AI_CHATTERBOX_DATA: data, AI_CHATTERBOX_HIDE: "1",
   USERPROFILE: isolatedHome, HOME: isolatedHome, APPDATA: join(isolatedHome, "AppData", "Roaming"), LOCALAPPDATA: join(isolatedHome, "AppData", "Local"),
@@ -83,7 +86,10 @@ try {
   await app.evaluate(() => { globalThis.chatListFixture.rejectNext = true; });
   await page.getByTestId("send").click();
   await page.getByText("테스트 전송 실패", { exact: false }).waitFor();
-  check("failed send preserves text and hidden draft", await input.inputValue() === "실제 첫 메시지" && await rows().count() === 3);
+  // Failed outgoing messages stay in the timeline while the composer is ready for the next input.
+  await page.getByText("전송 실패", { exact: true }).waitFor();
+  check("failed send preserves text and hidden draft", await page.getByText("실제 첫 메시지", { exact: true }).isVisible() && await rows().count() === 3);
+  await input.fill("실제 첫 메시지");
   await page.getByTestId("send").click();
   await page.locator(`[data-chat-id="${draftId}"]`).waitFor();
   check("first accepted send registers once at top", (await order())[0] === draftId && await rows().count() === 4);
@@ -96,7 +102,54 @@ try {
   check("draft does not appear in search", await page.getByTestId("chat-node").count() === 0);
   await page.getByRole("textbox", { name: "채팅 검색" }).fill("");
   await page.screenshot({ path: join(base, "chat-list.png") });
+  await group.getByTestId("open-project-conversation").click();
+  const panel = page.getByTestId("project-threads");
+  await panel.waitFor();
+  const coordinatorId = await page.evaluate(() => Number(localStorage.getItem("lastChat")));
+  check("project view excludes drafts and other projects", (await panel.innerText()).includes("작업 채팅 4") && !(await panel.innerText()).includes("외부 대화"));
+  check("project introduction describes thread routing", await page.getByText("프로젝트에 어떤 일을 맡길까요?").isVisible() && !(await page.locator("body").innerText()).includes("Alt+P"));
+  check("project conversation has no plan override", await page.getByTestId("plan-mode-toggle").count() === 0);
+  await panel.getByRole("button", {name:"전체 보기"}).click();
+  await panel.getByTitle("첫 번째 대화", {exact: true}).click();
+  await page.waitForFunction(id => Number(localStorage.getItem("lastChat")) === id, a.id);
+  await group.getByTestId("project-conversation").locator("button").first().click();
+  await panel.waitFor();
+  check("project conversation reopens without duplicating a chat", await page.evaluate(() => Number(localStorage.getItem("lastChat"))) === coordinatorId && await rows().count() === 4);
+  await page.screenshot({ path: join(base, "project-conversation.png") });
+  const toggle = page.getByTestId("plan-panel").locator("button[aria-expanded]").first();
+  await row(a.id).click();
+  await toggle.waitFor();
+  await toggle.click();
+  await row(b.id).click();
+  await page.getByTestId("plan-panel").getByText("현재 할 일 " + b.id).waitFor();
+  check("collapsed checklist preference follows the user to another chat", (await toggle.getAttribute("aria-expanded")) === "false");
+  await page.reload();
+  await toggle.waitFor();
+  check("folding survives reload", (await toggle.getAttribute("aria-expanded")) === "false");
+  await toggle.click();
+  await row(a.id).click();
+  await page.getByTestId("plan-steps-scroll").getByText("현재 할 일 " + a.id).waitFor();
+  check("explicit expansion is remembered as well", (await toggle.getAttribute("aria-expanded")) === "true");
   check("no renderer errors", errors.length === 0);
+  const core = await app.evaluate(() => globalThis.__chatterboxCoreTest.pid);
+  // Pause only the isolated renderer. Recovery must not rely on a response from it.
+  const debug = await page.context().newCDPSession(page);
+  await debug.send("Debugger.enable");
+  const paused = new Promise(resolve => debug.once("Debugger.paused", resolve));
+  await debug.send("Debugger.pause");
+  await paused;
+  const replacement = app.waitForEvent("window", { timeout: 20000 });
+  await app.evaluate(({ Menu, dialog }) => {
+    const original = dialog.showMessageBox;
+    dialog.showMessageBox = async () => { dialog.showMessageBox = original; return { response: 0 }; };
+    const view = Menu.getApplicationMenu().items.find(i => i.label === "보기");
+    view.submenu.items.find(i => i.label === "채팅 화면 복구").click();
+  });
+  const restored = await replacement;
+  await restored.getByTestId("plan-steps-scroll").getByText("현재 할 일 " + a.id).waitFor({ timeout: 20000 });
+  check("recovery replaces an unresponsive renderer and retains the core and selected chat",
+    await app.evaluate(({ BrowserWindow }) => [globalThis.__chatterboxCoreTest.pid, BrowserWindow.getAllWindows().length])
+      .then(([pid, count]) => pid === core && count === 1));
   console.log(`${passed} passed; evidence: ${base}`);
 } finally {
   if (app) {

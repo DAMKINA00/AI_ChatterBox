@@ -143,13 +143,22 @@ try {
 
   check("citation path with spaces and Korean becomes a FileLink", (await page.getByRole("button", { name: "결과 보고서.pdf" }).count()) === 1);
   check("citation source syntax is not shown as rendered prose", !(await page.locator('[data-testid="agent-message"]').textContent()).includes(citation));
-  check("ordinary local Markdown image links keep a visible preview and FileLink", (await page.locator('[data-testid="artifact-preview"] img').count()) === 2 && (await page.getByRole("button", { name: "미리보기 링크" }).count()) === 1);
+  check("ordinary local Markdown image links keep a visible preview and FileLink", (await page.locator('[data-testid="artifact-preview"] img').count()) === 2 && (await page.getByRole("button", { name: "미리보기 링크", exact: true }).count()) === 1);
   check("remote images stay links without an automatic image request", (await page.getByRole("link", { name: "원격 이미지" }).count()) === 1 && (await page.getByRole("link", { name: "원격 이미지" }).getAttribute("href")) === "https://example.com/image.png");
   check("missing images fall back to a FileLink without a broken image", (await page.getByRole("button", { name: "누락 파일" }).count()) === 1 && (await page.locator('img[alt="누락 파일"]').count()) === 0);
   const renderedText = await page.locator('[data-testid="agent-message"]').textContent();
   check("malformed citation and unsafe scheme remain harmless visible text", renderedText.includes(malformed) && (await page.getByText("위험 링크", { exact: true }).count()) === 1);
   const calls = await previewCalls(app);
   check("preview IPC uses the selected chat and skips remote URLs", calls.length >= 3 && calls.every((call) => call.chatId === 1) && calls.every((call) => !String(call.href).startsWith("https://")), JSON.stringify(calls));
+  await page.locator('[data-testid="artifact-preview"] .chat-picture').first().click();
+  const viewer = page.locator("dialog.chat-viewer[open]");
+  check("a local preview opens an in-app viewer", await viewer.isVisible());
+  await viewer.getByRole("button", { name: "실제 크기" }).click();
+  check("zoom changes to actual size", await viewer.locator('img[data-actual="true"]').count() === 1);
+  await page.keyboard.press("Escape");
+  await viewer.waitFor({ state: "hidden" });
+  check("Escape closes the image without leaving the conversation", await page.getByTestId("timeline").isVisible());
+  console.log("Image evidence", base);
   await page.screenshot({ path: join(base, "artifact-dark.png") });
 
   await app.close();

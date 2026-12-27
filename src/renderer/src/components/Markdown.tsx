@@ -5,7 +5,7 @@ import rehypeHighlight from "rehype-highlight";
 import { Check, Copy } from "lucide-react";
 import { cn } from "../lib/utils";
 import { safeLinkHref } from "../../../shared/links";
-import { normalizeArtifactMarkdown } from "../../../shared/artifact-markdown";
+import { artifactFileLabel, normalizeArtifactMarkdown } from "../../../shared/artifact-markdown";
 import { ArtifactPreview } from "./ArtifactPreview";
 
 function textOf(node: ReactNode): string {
@@ -60,6 +60,22 @@ function Pre({ children }: { children?: ReactNode }) {
 const HIGHLIGHT: NonNullable<Parameters<typeof ReactMarkdown>[0]["rehypePlugins"]> = [[rehypeHighlight, { detect: true, ignoreMissing: true }]];
 const NO_HIGHLIGHT: typeof HIGHLIGHT = [];
 
+// Stable component identities keep previews mounted as text streams in.
+const COMPONENTS: NonNullable<Parameters<typeof ReactMarkdown>[0]["components"]> = {
+  pre: Pre,
+  a: ({ href, children }) => {
+    const raw = textOf(children);
+    const label = href && raw === href && /^(?:file:|\/?[a-z]:[\\/])/i.test(href) ? artifactFileLabel(href) : children;
+    return <ArtifactPreview href={href ?? ""} label={label} />;
+  },
+  img: ({ src, alt }) => <ArtifactPreview href={src ?? ""} label={alt || src || "이미지"} image />,
+  table: ({ children }) => (
+    <div className="chat-table overflow-x-auto">
+      <table>{children}</table>
+    </div>
+  ),
+};
+
 /**
  * While a reply streams, the whole text is parsed again on every flush; language detection on code
  * blocks costs most of that, so it waits until the reply ends (completed, failed or stopped).
@@ -71,16 +87,7 @@ export const Markdown = memo(function Markdown({ text, className, streaming = fa
         urlTransform={safeLinkHref}
         remarkPlugins={[remarkGfm]}
         rehypePlugins={streaming ? NO_HIGHLIGHT : HIGHLIGHT}
-        components={{
-          pre: Pre,
-          a: ({ href, children }) => <ArtifactPreview href={href ?? ""} label={children} />,
-          img: ({ src, alt }) => <ArtifactPreview href={src ?? ""} label={alt || src || "이미지"} image />,
-          table: ({ children }) => (
-            <div className="overflow-x-auto">
-              <table>{children}</table>
-            </div>
-          ),
-        }}
+        components={COMPONENTS}
       >
         {normalizeArtifactMarkdown(text)}
       </ReactMarkdown>

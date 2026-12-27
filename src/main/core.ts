@@ -93,7 +93,7 @@ function registerHandlers(rpc: CoreRpc) {
 
   // chats
   ipcMain.handle("chats:list", () => store.listChats());
-  ipcMain.handle("chats:create", (_e, projectId: number) => store.createDraftChat(projectId));
+  ipcMain.handle("chats:create", (_e, projectId: number, coordinator?: boolean) => coordinator === true ? store.projectConversation(projectId) : store.createDraftChat(projectId));
   ipcMain.handle("chats:reorder", (_e, id: number, targetId: number, placement: "before" | "after") => chats.reorderChat(id, targetId, placement));
   ipcMain.handle("chats:update", (_e, id: number, patch) => chats.updateChat(id, patch));
   ipcMain.handle("chats:delete", async (_e, id: number) => {

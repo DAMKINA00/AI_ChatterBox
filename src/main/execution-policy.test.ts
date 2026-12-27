@@ -388,6 +388,7 @@ test("failed master startup ends the review restriction and permits a later ordi
   const events: any[] = [];
   chats.store.attachmentsFor = () => [];
   chats.store.hasUserEvent = () => true;
+  chats.store.coordinatorForTurn = () => undefined;
   chats.store.addEvent = () => ({});
   chats.store.linkAttachments = () => undefined;
   chats.store.addUserEvent = () => ({});

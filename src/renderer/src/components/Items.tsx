@@ -26,12 +26,14 @@ import { needsAttention, windowItems } from "../timeline-window";
 import { loadFullEvent } from "../lib/full-event";
 import { Markdown, CopyButton } from "./Markdown";
 import { FileLink } from "./FileLink";
-import { ArtifactPreview } from "./ArtifactPreview";
+import { isLocalArtifactImage } from "../../../shared/artifact-markdown";
+import { ArtifactPreview, PreviewImage } from "./ArtifactPreview";
 import { DiffList, Stats } from "./DiffView";
 import { AgentAvatar, type AvatarSize } from "./AgentAvatar";
 import { effortLabel } from "./EffortPicker";
 import { Badge, Button, Input } from "./ui";
 import { WorkingIndicator } from "./WorkingIndicator";
+import { formatElapsed } from "../lib/time";
 import { ChatSearchQuery } from "./ChatSearch";
 import { ReviewResultView } from "./ReviewResult";
 import { attachmentSrc, isRemote, useMobile } from "../lib/remote-mode";
@@ -46,6 +48,7 @@ import { WORKER_ACCEPTANCE } from "../lib/worker-activity";
  * request. Every other view shows the full originals as before.
  */
 export const MainTimeline = createContext(false);
+const Conversation = createContext(false);
 
 export type Tone = "orch" | "claude" | "gpt" | "gemini" | "grok" | "deepseek";
 const TONE_TEXT: Record<Tone, string> = { orch: "text-orch", claude: "text-claude", gpt: "text-gpt", gemini: "text-gemini", grok: "text-grok", deepseek: "text-deepseek" };
@@ -84,12 +87,20 @@ export function RoleName({ chatId, role, size = 24, expression, avatar = true }:
   );
 }
 
-export function AttachmentChip({ a, onRemove }: { a: AttachmentRef; onRemove?: () => void }) {
+export function AttachmentChip({ a, onRemove, preview = false }: { a: AttachmentRef; onRemove?: () => void; preview?: boolean }) {
   const isImage = a.mime.startsWith("image/");
   const chatId = useStore((s) => s.selection?.chatId);
   // Remote web: the file comes from the authenticated download route instead of the PC path.
   const remote = isRemote();
   const src = attachmentSrc(a.id, chatId);
+  if (preview && isImage) return (
+    <div className="chat-attachment-image" data-testid="attachment" title={a.name}>
+      <PreviewImage src={src} alt={a.name} />
+      <span data-chat-search-text className="text-xs text-muted-foreground">
+        {remote ? <a download={a.name} href={src}>{a.name}</a> : <FileLink href={a.path}>{a.name}</FileLink>}
+      </span>
+    </div>
+  );
   const name = remote
     ? <a href={src} download={a.name} className="text-primary underline underline-offset-2">{a.name}</a>
     : <FileLink href={a.path}>{a.name}</FileLink>;
@@ -134,12 +145,48 @@ type ArtifactItem = Extract<Item, { kind: "artifacts" }>;
 type ToolItem = Extract<Item, { kind: "tool" }>;
 type ItemEntry =
   | { kind: "item"; item: Item }
-  | { kind: "tool-group"; items: ToolItem[] };
+  | { kind: "tool-group"; items: ToolItem[] }
+  | { kind: "work"; items: Item[]; elapsed?: number };
 
-function groupItems(items: Item[]): ItemEntry[] {
+// Measure completed turns only. A queued clarification doesn't restart the clock, and
+// an older page missing the user's start must never fabricate a duration.
+function workMetadata(events: readonly import("../../../shared/types").TimelineEvent[]) {
+  const times = new Map<string, number>();
+  const dispatches = new Set<string>();
+  let start: number | undefined, first: string | undefined;
+  for (const e of events) {
+    if (e.event.type === "user" && !e.event.queued) { start = e.at; first = undefined; }
+    if (e.node !== "orch" || (e.role != null && e.role !== "orch")) continue;
+    const key = "e" + e.id;
+    if (e.event.type === "dispatch") {
+      dispatches.add(key);
+      // The combined timeline omits top-level tools. Prefer the first visible dispatch.
+      if (!first || !dispatches.has(first)) first = key;
+    } else if (e.event.type === "tool_call" && !e.event.name.includes("chatterbox_bridge") && e.event.name !== "set_expression") first ??= key;
+    if (e.event.type === "turn_end") {
+      if (first && start !== undefined && e.at > start && e.event.ok && !e.event.interrupted)
+        times.set(first, e.at - start);
+      start = first = undefined;
+    }
+  }
+  return { times, dispatches };
+}
+
+function groupItems(items: Item[], work?: ReturnType<typeof workMetadata>): ItemEntry[] {
   const entries: ItemEntry[] = [];
   for (let index = 0; index < items.length; ) {
     const item = items[index];
+    // Fold successful master activity only. Unresolved approvals, errors, file diffs,
+    // worker reports and requests for user input never go into the disclosure.
+    if (work && ((item.kind === "tool" && item.role === "orch" && item.result?.ok && !item.diffs?.length) ||
+        (item.kind === "auto" && item.decision === "allow") || work.dispatches.has(item.key))) {
+      const last = entries.at(-1);
+      const elapsed = work.times.get(item.key);
+      if (last?.kind === "work" && !elapsed) last.items.push(item);
+      else entries.push({ kind: "work", items: [item], elapsed });
+      index++;
+      continue;
+    }
     if (item.kind !== "tool") {
       entries.push({ kind: "item", item });
       index += 1;
@@ -148,7 +195,8 @@ function groupItems(items: Item[]): ItemEntry[] {
     const tools: ToolItem[] = [item];
     while (index + tools.length < items.length) {
       const next = items[index + tools.length];
-      if (next.kind !== "tool" || next.role !== item.role) break;
+      if (next.kind !== "tool" || next.role !== item.role ||
+          (work && next.role === "orch" && next.result?.ok && !next.diffs?.length)) break;
       tools.push(next);
     }
     entries.push(tools.length >= 2 ? { kind: "tool-group", items: tools } : { kind: "item", item });
@@ -160,7 +208,7 @@ function groupItems(items: Item[]): ItemEntry[] {
 /** Older history still on disk (chats load page by page); `load` fetches the page before the loaded ones. */
 export interface OlderHistory { loading: boolean; load: () => void }
 
-export const ItemList = memo(function ItemList({ items, chatId, nested = false, live = false, paginate = true, older }: { items: Item[]; chatId: number; nested?: boolean; live?: boolean; paginate?: boolean; older?: OlderHistory }) {
+export const ItemList = memo(function ItemList({ items, chatId, nested = false, live = false, paginate = true, older, conversation = false }: { conversation?: boolean; items: Item[]; chatId: number; nested?: boolean; live?: boolean; paginate?: boolean; older?: OlderHistory }) {
   const searching = !!useContext(ChatSearchQuery).trim();
   const pageSize = nested ? 20 : 100;
   const root = useRef<HTMLDivElement>(null);
@@ -175,7 +223,8 @@ export const ItemList = memo(function ItemList({ items, chatId, nested = false, 
   // shortcut: DOM-based search needs full history; use a data index if large searches become costly.
   const start = paginate && !searching ? Math.min(items.length, firstIndex >= 0 ? firstIndex : first.index) : 0;
   const { visible, hidden } = useMemo(() => windowItems(items, start, live), [items, start, live]);
-  const entries = useMemo(() => groupItems(visible), [visible]);
+  const events = useStore(s => conversation ? s.events[chatId] : undefined);
+  const entries = useMemo(() => groupItems(visible, events && workMetadata(events)), [visible, events]);
   const showEarlier = useCallback(() => {
     const scroll = root.current?.closest('[data-testid="timeline"]');
     const top = scroll?.getBoundingClientRect().top ?? 0;
@@ -205,7 +254,8 @@ export const ItemList = memo(function ItemList({ items, chatId, nested = false, 
     return () => scroll.removeEventListener("scroll", onScroll);
   }, [nested, hidden, showEarlier, loadOlder]);
   return (
-    <div ref={root} className={cn("flex flex-col", nested ? "gap-0.5" : "gap-1")} data-testid={nested ? "nested-history" : "history-list"}>
+    <Conversation.Provider value={conversation}>
+    <div ref={root} className={cn("flex flex-col", nested ? "gap-0.5" : conversation ? "chat-conversation" : "gap-1")} data-testid={nested ? "nested-history" : "history-list"}>
       {hidden > 0 && <Button variant="ghost" size="sm" data-testid="load-earlier" onClick={showEarlier}>이전 기록 더 보기 · {hidden}개</Button>}
       {!hidden && older && (
         <Button variant="ghost" size="sm" data-testid="load-older" disabled={older.loading} onClick={older.load}>
@@ -213,8 +263,10 @@ export const ItemList = memo(function ItemList({ items, chatId, nested = false, 
         </Button>
       )}
       {entries.map((entry) =>
-        <div key={entry.kind === "tool-group" ? entry.items[0].key : entry.item.key} data-history-entry>
-          {entry.kind === "tool-group" ? (
+        <div key={entry.kind === "item" ? entry.item.key : entry.items[0].key} data-history-entry>
+          {entry.kind === "work" ? (
+            <WorkLog items={entry.items} elapsed={entry.elapsed} chatId={chatId} />
+          ) : entry.kind === "tool-group" ? (
             <ToolGroup items={entry.items} chatId={chatId} nested={nested} />
           ) : (
             <ItemView item={entry.item} chatId={chatId} nested={nested} />
@@ -222,8 +274,26 @@ export const ItemList = memo(function ItemList({ items, chatId, nested = false, 
         </div>
       )}
     </div>
+    </Conversation.Provider>
   );
 });
+
+function WorkLog({ items, chatId, elapsed }: { items: Item[]; chatId: number; elapsed?: number }) {
+  const [open, setOpen] = useState(false);
+  const searching = !!useContext(ChatSearchQuery).trim();
+  const expanded = open || searching;
+  const duration = elapsed && elapsed >= 1000 ? (elapsed < 60000 ? Math.floor(elapsed / 1000) + "초" : formatElapsed(elapsed)) : "";
+  return <div className="chat-work" data-testid="task-list-group" data-role="orch">
+    <button type="button" aria-expanded={expanded} disabled={searching} onClick={() => setOpen(!open)}
+      data-testid="task-list-toggle" className="flex items-center gap-1 py-1 text-[13px] text-muted-foreground hover:text-foreground">
+      {duration ? `${duration} 작업함` : `작업 기록 ${items.length}개`}
+      <ChevronRight className={cn("size-3.5 transition-transform", expanded && "rotate-90")} />
+    </button>
+    {expanded && <div className="mt-1 space-y-1.5 border-l pl-3">
+      {items.map(item => <ItemView key={item.key} item={item} chatId={chatId} nested />)}
+    </div>}
+  </div>;
+}
 
 function ToolGroup({ items, chatId, nested }: { items: ToolItem[]; chatId: number; nested: boolean }) {
   const [expanded, setExpanded] = useState(false);
@@ -318,6 +388,7 @@ function ClippedItem({ item, chatId, nested }: { item: Item; chatId: number; nes
 
 const ItemBody = memo(function ItemBody({ item, chatId, nested }: { item: Item; chatId: number; nested: boolean }) {
   const clipFull = useContext(ClipContext);
+  const conversation = useContext(Conversation) && !nested;
   const agents = useStore((s) => s.agents[chatId]);
   const forkId = nested ? undefined : forkEventId(item);
   switch (item.kind) {
@@ -327,6 +398,24 @@ const ItemBody = memo(function ItemBody({ item, chatId, nested }: { item: Item; 
         <div data-chat-search-text><Markdown text={item.text} /></div>
       </div>;
     case "user":
+      if (conversation) return (
+        <div className="chat-user group" data-testid="user-message" aria-label="관리자">
+          {!!item.attachments.length && <div className="chat-user-files">
+            {item.attachments.map(a => <AttachmentChip key={a.id} a={a} preview />)}
+          </div>}
+          {item.text && <div className="chat-bubble" data-chat-search-text>{item.text}</div>}
+          <div className="chat-meta">
+            {item.submission ? <span role="status" className={item.submission === "failed" ? "text-destructive" : ""} title={item.failure}>
+              {item.submission === "failed" ? "전송 실패" : "보내는 중"}
+            </span> : item.queued && item.delivery === "next" ? <span>다음 단계 전달</span> : null}
+            <span className="chat-actions">
+              <ItemTime at={item.at} />
+              {item.text && <CopyButton text={item.text} full={clipFull} label="내 메시지 복사" />}
+              {forkId && <ForkMessageButton chatId={chatId} eventId={forkId} preview={item.text} />}
+            </span>
+          </div>
+        </div>
+      );
       return (
         <div className="group grid grid-cols-[36px_minmax(0,1fr)_auto] items-start gap-x-3 rounded-md px-2 py-1.5 transition-colors hover:bg-accent/30" data-testid="user-message">
           <AgentAvatar kind="admin" size={36} alt="관리자 캐릭터" />
@@ -351,6 +440,17 @@ const ItemBody = memo(function ItemBody({ item, chatId, nested }: { item: Item; 
         </div>
       );
     case "message":
+      if (conversation && item.role === "orch") return (
+        <div className="chat-answer group" data-testid="agent-message" data-role={item.role} data-expression={item.expression} aria-label={MASTER_LABEL}>
+          <MessageBody text={item.text} streaming={item.streaming} fold={false} />
+          {item.streaming ? <span className="inline-block size-2 animate-pulse-dot rounded-full bg-foreground" /> :
+            <div className="chat-meta"><span className="chat-actions">
+              <CopyButton text={item.text} full={clipFull} label="메시지 복사" />
+              {forkId && <ForkMessageButton chatId={chatId} eventId={forkId} preview={item.text} />}
+              <ItemTime at={item.at} />
+            </span></div>}
+        </div>
+      );
       return (
         <div className="group grid grid-cols-[36px_minmax(0,1fr)_auto] items-start gap-x-3 rounded-md px-2 py-1.5 transition-colors hover:bg-accent/30" data-testid="agent-message" data-role={item.role} data-expression={item.expression} data-origin={item.origin}>
           <AgentAvatar kind={roleTone(item.role, agents) as Tone} expression={item.expression} size={36} alt={`${roleName(item.role, agents)} 캐릭터`} />
@@ -472,17 +572,24 @@ function SystemNotice({ text, detail }: { text: string; detail: string }) {
 const FORK_ACTION = "opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100";
 
 function ArtifactCard({ item, nested }: { item: ArtifactItem; nested: boolean }) {
+  const [open, setOpen] = useState(false);
+  const searching = !!useContext(ChatSearchQuery).trim();
+  const paths = open || searching ? item.paths : item.paths.slice(0, 4);
+  const gallery = paths.length > 1 && paths.some(path => isLocalArtifactImage(path));
   return (
-    <div className={cn("rounded-md border bg-card px-3 py-2", !nested && "ml-3.5")} data-testid="artifacts">
+    <div className={cn("min-w-0 text-[13px]", nested && "rounded-md border bg-card px-3 py-2")} data-testid="artifacts">
       <div className="mb-1.5 flex items-center gap-2 text-[12px] font-medium text-muted-foreground">
         <FileText className="size-3.5" />
-        결과물
+        결과물 {item.paths.length > 1 && item.paths.length + "개"}
       </div>
-      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[12px]">
-        {item.paths.map((path, index) => (
-          <span key={`${path}-${index}`} data-chat-search-text><ArtifactPreview href={path} label={artifactFileLabel(path)} /></span>
+      <div className={cn("gap-x-4 gap-y-2", gallery ? "grid grid-cols-2" : "flex flex-wrap")}>
+        {paths.map((path, index) => (
+          <span key={`${path}-${index}`} className="min-w-0 max-w-full" data-chat-search-text><ArtifactPreview href={path} label={artifactFileLabel(path)} /></span>
         ))}
       </div>
+      {!searching && item.paths.length > 4 && <button type="button" className="mt-2 text-muted-foreground hover:text-foreground" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? "접기" : `${item.paths.length - 4}개 더 보기`}
+      </button>}
     </div>
   );
 }
@@ -522,7 +629,7 @@ function ImageCard({ item, chatId }: { item: Extract<Item, { kind: "image" }>; c
       </div>
       {item.prompt && <div data-chat-search-text><Markdown text={item.prompt} className="text-[12px] text-muted-foreground" /></div>}
       {item.error && <div data-chat-search-text className="text-[12.5px] text-destructive select-text">{item.error}</div>}
-      {item.attachment && <AttachmentChip a={item.attachment} />}
+      {item.attachment && <AttachmentChip a={item.attachment} preview />}
     </div>
   );
 }

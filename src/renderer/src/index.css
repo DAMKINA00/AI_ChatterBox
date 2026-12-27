@@ -215,3 +215,64 @@ body[data-scroll-locked] {
 .animate-pulse-dot {
   animation: pulse-dot 1.2s ease-in-out infinite;
 }
+
+/* The master conversation is a reading column. Keep controls within reach without
+   pushing content sideways when they appear. */
+.chat-conversation { gap: 10px; }
+.chat-conversation > [data-history-entry] { min-width: 0; }
+.chat-user, .chat-answer { font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+.chat-user { display: flex; flex-direction: column; align-items: flex-end; padding-top: 4px; }
+.chat-user-files { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; max-width: 100%; margin-bottom: 6px; }
+.chat-user-files > * { max-width: 100%; }
+.chat-bubble {
+  max-width: min(86%, 640px); white-space: pre-wrap; user-select: text; background: var(--muted);
+  padding: 10px 16px; border-radius: 21px;
+}
+.dark .chat-bubble { background: var(--accent); }
+.chat-meta, .chat-actions { display: flex; gap: 5px; align-items: center; }
+.chat-meta { min-height: 24px; font-size: 11px; color: var(--muted-foreground); }
+.chat-actions { opacity: 0; transition: opacity 120ms; }
+.chat-actions time { padding-top: 0; }
+:is(.chat-answer, .chat-user):is(:hover, :focus-within) .chat-actions,
+.chat-conversation > :last-child .chat-answer .chat-actions { opacity: 1; }
+@media (hover: none) { .chat-actions { opacity: 1; } }
+.chat-answer .prose-chat { line-height: 1.7; }
+.chat-answer .prose-chat > * + * { margin-top: 13px; }
+.chat-answer .prose-chat :is(h1,h2,h3) { margin-top: 19px; line-height: 1.4; }
+.chat-answer .prose-chat > :first-child { margin-top: 0; }
+.chat-answer .prose-chat li + li { margin-top: 1px; }
+.chat-answer .prose-chat :not(pre) > code { padding: 2px 5px; border-radius: 5px; font-size: .9em; }
+.chat-answer .prose-chat table { font-size: 13.5px; line-height: 1.55; }
+.chat-answer .prose-chat :is(th, td) {
+  text-align: revert; border: none; padding: 9px 8px; border-bottom: 1px solid var(--border); vertical-align: top;
+}
+.chat-answer .prose-chat th { text-align: left; font-weight: 600; background: transparent; padding-block: 7px; }
+.chat-answer .prose-chat :is(th,td):first-child { padding-left: 0; }
+.chat-answer .prose-chat :is(th,td):last-child { padding-right: 0; }
+.chat-answer .prose-chat tr:last-child td { border-bottom-color: transparent; }
+.chat-answer .prose-chat tr:hover td { background: color-mix(in oklch,var(--muted) 55%,transparent); }
+.chat-answer .prose-chat :is(a, .chat-file-link), .chat-file-link {
+  color: var(--primary); font-weight: 500; text-decoration: none; cursor: pointer;
+}
+.dark :is(.chat-answer .prose-chat a, .chat-file-link) { color: #84b6ff; }
+.chat-file-link {
+  display: inline-flex; align-items: baseline; gap: 4px; max-width: 100%; text-align: left;
+  vertical-align: baseline; overflow-wrap: anywhere; border-radius: 3px;
+}
+.chat-file-link svg { flex-shrink: 0; align-self: flex-start; margin-top: .29em; }
+.chat-file-link:hover span, .chat-answer .prose-chat a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.chat-attachment-image { max-width: 100%; display: flex; flex-direction: column; align-items: start; gap: 4px; }
+.chat-picture { display: block; max-width: 100%; border-radius: 13px; overflow: hidden; cursor: zoom-in; }
+.chat-picture img { display: block; width: auto; height: auto; max-width: 100%; max-height: min(48vh, 440px); object-fit: contain; }
+.chat-user-files .chat-picture img { max-height: 220px; }
+.chat-user-files .chat-attachment-image { align-items: end; }
+.chat-user-files .chat-attachment-image:not(:only-child) img { max-height: 130px; }
+.chat-table .chat-picture img { max-height: 100px; }
+.chat-viewer {
+  padding: 0; border: 0; margin: auto; width: 100vw; height: 100dvh; max-width: none; max-height: none; background: transparent;
+}
+.chat-viewer::backdrop { background: rgb(8 9 12 / 92%); }
+.chat-viewer-inner { display: flex; flex-direction: column; height: 100%; }
+.chat-viewer-scroll { min-height: 0; flex: 1; overflow: auto; display: flex; padding: 0 18px 24px; }
+.chat-viewer-scroll img { margin: auto; max-height: 100%; max-width: 100%; cursor: zoom-in; object-fit: contain; }
+.chat-viewer-scroll img[data-actual="true"] { flex: none; max-height: none; max-width: none; cursor: zoom-out; }

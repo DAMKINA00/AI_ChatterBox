@@ -47,16 +47,29 @@ export function PlanAskNotice({ askId }: { askId: string }) {
 }
 
 export function PlanPanel({ chat, plan, onRevise, askId, version }: { chat: Chat; plan: Plan; onRevise: () => void; askId?: string; version: number }) {
-  // Phones (remote web): a live checklist starts folded so the conversation keeps the screen; a proposal
-  // waiting for run/cancel stays open.
   const mobile = useMobile();
-  const [expanded, setExpanded] = useState(() => !mobile || plan.state !== "live");
+  const live = plan.state === "live";
+  // Share the last explicit choice across chats. A proposal must still expose its approval actions.
+  const [expanded, setExpanded] = useState(() => {
+    if (plan.state === "proposed") return true;
+    try {
+      const stored = window.localStorage.getItem("checklist-expanded");
+      if (stored !== null) return stored === "1";
+    } catch { /* Storage unavailable or server render. */ }
+    return !mobile || !live;
+  });
+  const toggle = () => {
+    setExpanded(!expanded);
+    if (plan.state === "proposed") return;
+    try { window.localStorage.setItem("checklist-expanded", expanded ? "0" : "1"); } catch { /* Session only. */ }
+  };
+  const current = live && plan.steps.find(s => s.status === "inProgress");
   const toast = useStore((s) => s.toast);
   const agents = useStore(s => s.agents[chat.id]);
   const consults = useStore(s => s.consults[chat.id]);
   const select = useStore(s => s.select);
   const views = useMemo(() => planStepViews(plan.steps), [plan.steps]);
-  const groups = useMemo(() => planGroups(views), [views]);
+  const groups = useMemo(() => live ? undefined : planGroups(views), [views, live]);
   const counts = useMemo(() => planCounts(plan.steps), [plan.steps]);
   const open = useMemo(() => openPlanSteps(plan.steps), [plan.steps]);
   const ended = planEndedEarly(plan.state);
@@ -66,17 +79,28 @@ export function PlanPanel({ chat, plan, onRevise, askId, version }: { chat: Chat
   const approve = () => api.command(chat.id, "plan-run", planRunArg(plan.planId, version)).catch((e) => toast(isPlanChangedError(e) ? `${PLAN_CHANGED_TEXT} (${errorMessage(e)})` : errorMessage(e)));
   return (
     <div className={cn("mx-auto mt-3 w-[min(860px,calc(100%-32px))] overflow-hidden rounded-xl border bg-card shadow-sm", ended && "border-warning/50")} data-testid="plan-panel" data-state={plan.state}>
-      <button className={cn("flex w-full items-center gap-2 px-3.5 py-2 text-left", mobile && "min-h-11 flex-wrap")} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        <ListChecks className="size-4 text-orch" />
-        <span className="text-[13px] font-semibold">{plan.state === "live" ? "체크리스트" : "계획"}</span>
-        {plan.state !== "live" && <Badge className="text-muted-foreground" data-testid="plan-version">v{version}</Badge>}
-        <Badge className={cn(plan.state === "done" ? "border-success/40 text-success" : ended && "border-warning/50 text-warning")} data-testid="plan-state">{PLAN_STATE_LABEL[plan.state]}</Badge>
-        <Badge className={cn(counts.open === 0 && counts.cancelled === 0 && counts.total > 0 && "border-success/40 text-success")} data-testid="plan-progress">
-          {planCountsText(counts)}
-        </Badge>
-        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
-          <div className="h-full rounded-full bg-success transition-all" style={{ width: `${counts.total ? (counts.completed / counts.total) * 100 : 0}%` }} />
-        </div>
+      <button className={cn("flex w-full items-center gap-2 px-3.5 py-2 text-left", mobile && "min-h-11 flex-wrap")} aria-expanded={expanded} onClick={toggle}>
+        {live ? <>
+          <ListChecks className="size-4 shrink-0 text-orch" />
+          <span className="shrink-0 text-[13px] font-medium">할 일</span>
+          <span className="shrink-0 text-xs tabular-nums text-muted-foreground" data-testid="plan-progress" title={planCountsText(counts)}>
+            {counts.completed}/{counts.total}{counts.cancelled > 0 && ` · 취소 ${counts.cancelled}`}
+          </span>
+          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+            {!expanded && current && normalizePlanStepTitle(current.title)}
+          </span>
+        </> : <>
+          <ListChecks className="size-4 text-orch" />
+          <span className="text-[13px] font-semibold">계획</span>
+          <Badge className="text-muted-foreground" data-testid="plan-version">v{version}</Badge>
+          <Badge className={cn(plan.state === "done" ? "border-success/40 text-success" : ended && "border-warning/50 text-warning")} data-testid="plan-state">{PLAN_STATE_LABEL[plan.state]}</Badge>
+          <Badge className={cn(counts.open === 0 && counts.cancelled === 0 && counts.total > 0 && "border-success/40 text-success")} data-testid="plan-progress">
+            {planCountsText(counts)}
+          </Badge>
+          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+            <div className="h-full rounded-full bg-success transition-all" style={{ width: `${counts.total ? (counts.completed / counts.total) * 100 : 0}%` }} />
+          </div>
+        </>}
         <ChevronDown className={cn("size-4 text-muted-foreground transition-transform", !expanded && "-rotate-90")} />
       </button>
       {askId && (
@@ -93,8 +117,8 @@ export function PlanPanel({ chat, plan, onRevise, askId, version }: { chat: Chat
       )}
       {expanded && (
         // A long plan scrolls inside the card instead of being cut off below the fold.
-        <div className="max-h-[min(60vh,560px)] space-y-2 overflow-y-auto overscroll-contain border-t px-3.5 py-2.5" data-testid="plan-steps-scroll">
-          {plan.explanation && <div className="text-[12.5px] text-muted-foreground">{plan.explanation}</div>}
+        <div className={cn(live ? "max-h-[min(25vh,220px)]" : "max-h-[min(60vh,560px)]", "space-y-2 overflow-y-auto overscroll-contain border-t px-3.5 py-2")} data-testid="plan-steps-scroll">
+          {!live && plan.explanation && <div className="text-[12.5px] text-muted-foreground">{plan.explanation}</div>}
           {ended && open.length > 0 && (
             <div className="rounded-md border border-warning/40 bg-warning/5 px-2.5 py-1.5 text-[12px]" data-testid="plan-open-steps">
               <div className="font-medium text-warning">진행되지 않은 단계 {open.length}개</div>
@@ -130,13 +154,13 @@ export function PlanPanel({ chat, plan, onRevise, askId, version }: { chat: Chat
                   )}
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-baseline gap-x-1.5">
-                      {s.owner && <span className="shrink-0 text-[11.5px] font-medium text-orch" data-testid="plan-step-owner">[{s.owner}]</span>}
-                      <span className={cn("break-words", s.status === "completed" && "text-muted-foreground line-through decoration-muted-foreground/40", s.status === "cancelled" && "text-muted-foreground line-through decoration-warning/60")}>{title}</span>
-                      {tags.kind && <Badge className="shrink-0" data-testid="plan-step-kind">{tags.kind}</Badge>}
-                      {tags.agentKind && <Badge className="shrink-0 text-muted-foreground" data-testid="plan-step-agent-kind">{tags.agentKind}</Badge>}
+                      {s.owner && !title.startsWith(`[${s.owner}]`) && <span className="shrink-0 text-[11.5px] font-medium text-orch" data-testid="plan-step-owner">[{s.owner}]</span>}
+                      <span title={title} className={cn("break-words", live && "line-clamp-2 text-[12.5px]", s.status === "completed" && "text-muted-foreground line-through decoration-muted-foreground/40", s.status === "cancelled" && "text-muted-foreground line-through decoration-warning/60")}>{title}</span>
+                      {!live && tags.kind && <Badge className="shrink-0" data-testid="plan-step-kind">{tags.kind}</Badge>}
+                      {!live && tags.agentKind && <Badge className="shrink-0 text-muted-foreground" data-testid="plan-step-agent-kind">{tags.agentKind}</Badge>}
                       {s.status === "cancelled" && <span className="shrink-0 rounded border border-warning/50 px-1 text-[11px] text-warning" data-testid="plan-step-cancelled">취소됨</span>}
                     </div>
-                    {(!!s.scope?.length || !!s.done?.trim() || !!s.dependsOn?.length || !!s.reviewOf) && (
+                    {!live && (!!s.scope?.length || !!s.done?.trim() || !!s.dependsOn?.length || !!s.reviewOf) && (
                       <div className="mt-0.5 space-y-0.5 text-[11.5px] text-muted-foreground">
                         {!!s.scope?.length && <div className="break-all" data-testid="plan-step-scope">범위: <span className="font-mono">{s.scope.join(", ")}</span></div>}
                         {!!s.done?.trim() && <div data-testid="plan-step-done">완료 기준: {s.done.trim()}</div>}
@@ -145,11 +169,11 @@ export function PlanPanel({ chat, plan, onRevise, askId, version }: { chat: Chat
                       </div>
                     )}
                     {s.status === "cancelled" && <div className="mt-0.5 text-[11.5px] text-muted-foreground" data-testid="plan-step-cancel-reason">취소 사유: {s.cancelReason?.trim() || "사유가 기록되지 않았습니다."}</div>}
-                    {(blockers.length > 0 || ready || groupWait || links.length > 0) && (
+                    {(blockers.length > 0 || (!live && ready) || groupWait || links.length > 0) && (
                       <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px]">
                         {blockers.length > 0 && <span className="text-warning" data-testid="plan-step-blockers">대기 · 선행 미완료: {blockers.map(planBlockerName).join(", ")}</span>}
                         {groupWait && <span className="text-muted-foreground" data-testid="plan-step-group-wait">대기 · 앞 단계 묶음이 끝나면 시작</span>}
-                        {ready && <span className="text-success" data-testid="plan-step-ready">시작 가능</span>}
+                        {!live && ready && <span className="text-success" data-testid="plan-step-ready">시작 가능</span>}
                         {links.map(({ consultId, consult }) => (
                           <button key={consultId} type="button" data-testid="plan-step-consult"
                             className={cn("rounded border px-1.5 py-px hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none", consult && consult.status !== "done" && consult.status !== "running" ? "border-destructive/40 text-destructive" : "text-muted-foreground")}

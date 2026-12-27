@@ -34,13 +34,26 @@ test("a new task in the same chat starts a clean plan and keeps the previous rec
     f.master().finish();
     await f.chats.send(f.chat.id, "new unrelated task", []);
     const secondId = f.engine.instructions.get(f.chat.id).id;
+    assert.deepEqual(f.store.events(f.chat.id, "plan"), f.store.events(f.chat.id).filter(e =>
+      ["user", "plan_update", "plan_state"].includes(e.event.type)));
     assert.notEqual(secondId, firstId);
     assert.equal(currentPlanView(f.store.events(f.chat.id)), null);
     assert.match(f.master().sendCalls.at(-1)!.text, /새 작업 계획/);
     assert.deepEqual(planStepsFor(f.store.events(f.chat.id), firstId)?.map(s => s.id), ["old", "cancelled"]);
-    await f.engine.call(f.chat.id, "orch", "checklist", { steps: [{ id: "new", title: "new work only", status: "inProgress" }] });
+    await f.engine.call(f.chat.id, "orch", "checklist", { steps: [
+      { id: "old", title: "old completed task", status: "completed" },
+      { id: "new", title: "new work only", status: "inProgress" },
+    ] });
     assert.deepEqual(currentPlanView(f.store.events(f.chat.id))?.steps.map(s => s.id), ["new"]);
     assert.equal(currentPlanView(f.store.events(f.chat.id))?.planId, secondId);
+    const native = f.chats.attributePlan!(f.chat.id, { type: "plan_update", steps: [
+      { title: "old completed task", status: "completed" }, { title: "new work only", status: "inProgress" },
+    ] });
+    assert.deepEqual(native.steps.map(s => s.title), ["new work only"]);
+    const repeated = f.chats.attributePlan!(f.chat.id, { type: "plan_update", steps: [
+      { title: "old completed task", status: "pending" }, { title: "new work only", status: "inProgress" },
+    ] });
+    assert.equal(repeated.steps.length, 2, "explicitly reopened work remains visible");
     await f.chats.send(f.chat.id, "additional constraint", [], "now");
     assert.equal(f.engine.instructions.get(f.chat.id).id, secondId);
     assert.deepEqual(currentPlanView(f.store.events(f.chat.id))?.steps.map(s => s.id), ["new"]);
@@ -599,5 +612,149 @@ test("a native update cannot reopen a cancelled step through a prerequisite it d
     f.master().emitEvent({ type: "plan_update", steps: [{ id: "x", title: "X", status: "completed" }, { id: "x", title: "Y", status: "completed" }] });
     assert.deepEqual(lastPlan(f.store, f.chat.id).steps.map((s) => [s.id, s.status, s.cancelReason]), [["p", "completed", undefined], ["a", "cancelled", "사용자 제외"]]);
     assert.ok(notices(f.store, f.chat.id).some((n) => /이전 체크리스트를 유지합니다: 단계 id가 중복됩니다: x/.test(n)));
+  } finally { f.close(); }
+});
+
+test("the project conversation is unique, isolated from drafts and directly answers without dispatching", async () => {
+  const f = fixture();
+  try {
+    const root = f.store.projectConversation(f.project.id);
+    const draft = f.store.createDraftChat(f.project.id);
+    assert.ok(root.projectCoordinator && !root.draft);
+    assert.notEqual(draft.id, root.id);
+    assert.equal(f.store.projectConversation(f.project.id).id, root.id);
+    assert.deepEqual(f.store.projectThreads(f.project.id).map(c => c.id), [f.chat.id]);
+    await f.chats.send(root.id, "진행 상황 알려줘", []);
+    const driver = f.driverFor(root.id, "orch");
+    assert.equal(driver.sendCalls[0].noWrites, true);
+    assert.ok(driver.sendCalls[0].text.includes(f.chat.title));
+    assert.ok(!driver.sendCalls[0].text.includes("route_request"));
+    assert.equal(f.store.chat(root.id)?.title, "프로젝트 대화");
+    assert.deepEqual(f.engine.bridgeTools(root.id, "orch").map((t: any) => t.name), ["project_threads", "dispatch_threads", "ask_user"]);
+    assert.equal((await f.engine.call(root.id, "orch", "spawn", { kind: "claude", job: "x" })).isError, true);
+    driver.finish();
+    assert.equal(f.store.chat(root.id)?.status, "done");
+    assert.equal((await f.engine.call(root.id, "orch", "dispatch_threads", { tasks: [{ title: "late", message: "late" }] })).isError, true);
+    assert.equal(f.store.projectThreads(f.project.id).length, 1);
+    const next = await f.reopen();
+    try { assert.equal(next.store.projectConversation(f.project.id).id, root.id); }
+    finally { next.store.close(); }
+  } finally { f.close(); }
+});
+
+test("project routing continues one thread and starts a separate one once, with targeted attachments", async () => {
+  const f = fixture();
+  try {
+    const root = f.store.projectConversation(f.project.id);
+    const file = f.store.addAttachment(root.id, "test.png", join(f.root,"test.png"), "image/png", 30);
+    await f.chats.send(f.chat.id, "previous task", []);
+    await route(f);
+    f.master().finish();
+    await f.chats.send(root.id, "continue and draw", [file.id]);
+    const tasks = [{ chatId: f.chat.id, message: "continue" }, { title: "image", message: "draw", attachmentIds: [file.id] }];
+    const call = (name: string, args: object) => f.engine.call(root.id, "orch", name, args);
+    const batch = await call("dispatch_threads", { tasks });
+    assert.equal(batch.isError, false, batch.content[0].text);
+    const threads = f.store.projectThreads(f.project.id);
+    const image = threads.find(c => c.title === "image")!;
+    assert.ok(image && !image.projectCoordinator);
+    assert.equal(threads.length, 2);
+    assert.equal(f.master().sendCalls.length, 2);
+    assert.match(f.master().sendCalls[1].text, /continue/);
+    assert.equal(f.master().sendCalls[1].attachments.length, 0);
+    const assigned = f.driverFor(image.id, "orch").sendCalls[0].attachments[0];
+    assert.notEqual(assigned.id, file.id);
+    assert.equal(assigned.path, file.path);
+    assert.ok(f.store.chatAttachment(root.id, file.id));
+    assert.ok(f.store.chatAttachment(image.id, assigned.id));
+    await call("dispatch_threads", { tasks });
+    assert.equal(f.store.projectThreads(f.project.id).length, 2);
+    assert.equal(f.master().sendCalls.length, 2);
+    await f.engine.call(image.id, "orch", "route_request", { mode: "direct", reason: "fixture" });
+    f.driverFor(image.id, "orch").finish(true, false, "image result");
+    const updates = () => f.store.events(root.id).filter(e => e.event.type === "notice" && e.event.threadId === image.id && e.event.text.includes("응답 도착"));
+    assert.equal(updates().length, 1);
+    const details = await call("project_threads", { chatId: image.id });
+    assert.match(details.content[0].text, /image result/);
+    await f.chats.send(image.id, "direct follow-up", []);
+    await f.engine.call(image.id, "orch", "route_request", { mode: "direct", reason: "fixture" });
+    f.driverFor(image.id, "orch").finish();
+    assert.equal(updates().length, 1);
+    f.driverFor(root.id, "orch").finish();
+    assert.equal(f.store.chat(root.id)?.status, "done");
+    assert.ok(f.master().running);
+  } finally { f.close(); }
+});
+
+test("invalid project batches cannot cross chat boundaries or partially start jobs", async () => {
+  const f = fixture();
+  try {
+    const root = f.store.projectConversation(f.project.id);
+    const other = f.store.createProject("other", f.root, DEFAULT_SETTINGS);
+    const foreign = f.store.createChat(other.id, "private title");
+    const draft = f.store.createDraftChat(f.project.id);
+    const hidden = f.store.createChat(f.project.id, "hidden");
+    f.store.updateChat(hidden.id, { archived: true });
+    f.store.updateChat(f.chat.id, { status: "paused" });
+    await f.chats.send(root.id, "test", []);
+    const tasks = [{ title: "new", message: "valid" }];
+    const call = (id: number, role: string, args: object) => f.engine.call(id, role, "dispatch_threads", args);
+    for (const chatId of [root.id, draft.id, foreign.id, f.chat.id, hidden.id]) {
+      assert.ok((await call(root.id, "orch", { tasks: [...tasks, { chatId, message: "go" }] })).isError);
+    }
+    assert.ok((await call(root.id, "w1", { tasks })).isError);
+    assert.ok((await call(f.chat.id, "orch", { tasks })).isError);
+    assert.ok((await call(root.id, "orch", { tasks: [{ title: "file", message: "file", attachmentIds: [888] }] })).isError);
+    assert.ok((await f.engine.call(root.id,"orch","project_threads",{chatId: foreign.id})).isError);
+    assert.equal(f.store.projectThreads(f.project.id).length, 1);
+    assert.equal(f.store.events(foreign.id).length, 0);
+  } finally { f.close(); }
+});
+
+test("an active child receives a queued follow-up without a second running turn", async () => {
+  const f = fixture();
+  try {
+    const root = f.store.projectConversation(f.project.id);
+    await f.chats.send(f.chat.id, "existing task", []);
+    await route(f);
+    await f.chats.send(root.id, "add constraint", []);
+    const r = await f.engine.call(root.id, "orch", "dispatch_threads", { tasks: [{ chatId: f.chat.id, message: "another constraint" }] });
+    assert.equal(r.isError, false);
+    assert.equal(f.master().sendCalls.length, 1);
+    assert.match(f.engine.instructions.get(f.chat.id).queued[0].text, /another constraint/);
+    await f.engine.emergencyStop(root.id);
+    assert.ok(f.master().running);
+    assert.equal(f.store.chat(f.chat.id)?.status, "working");
+  } finally { f.close(); }
+});
+
+test("follow-up work runs on an idle worker immediately and queues on the busy worker without duplicate starts", async () => {
+  const f = fixture();
+  const id = f.chat.id;
+  try {
+    const a = f.store.createAgent(id, "claude", "source");
+    const b = f.store.createAgent(id, "claude", "docs");
+    const one = f.driverFor(id, a.key), two = f.driverFor(id, b.key);
+    await f.chats.send(id, "original task", []);
+    await f.engine.call(id, "orch", "route_request", { mode: "delegated", split: "single", reason: "fixture" });
+    const ask = (to: string, message: string, path: string) =>
+      f.engine.call(id, "orch", "ask", { to, kind: "implement", message, scope: [path], reason: "fixture" });
+    const initial = ask(a.nickname, "original task", "src/**");
+    await waitFor(() => one.running);
+    await f.chats.send(id, "new work please", [], "now");
+    assert.match(JSON.stringify(await initial), /new work please/);
+    const follow = ask(a.nickname, "source follow-up", "src/**");
+    const independent = ask(b.nickname, "write docs", "docs/**");
+    await waitFor(() => two.running);
+    assert.equal(one.sendCalls.length, 1);
+    assert.ok(f.store.events(id).some(e => e.event.type === "notice" && e.event.text.includes("대기열에 추가")));
+    two.finish();
+    assert.ok(!(await independent).isError);
+    one.finish();
+    await waitFor(() => one.sendCalls.length === 2);
+    assert.match(one.sendCalls[1].text, /source follow-up/);
+    one.finish();
+    assert.ok(!(await follow).isError);
+    assert.deepEqual(f.store.listConsults(id).map(c => c.status), ["done", "done", "done"]);
   } finally { f.close(); }
 });

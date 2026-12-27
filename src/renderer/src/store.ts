@@ -84,7 +84,7 @@ interface State {
   createProject(input: { name: string; folder: string; settings: ProjectSettings }): Promise<Project | null>;
   updateProject(id: number, patch: Parameters<typeof api.updateProject>[1]): Promise<boolean>;
   deleteProject(id: number): Promise<void>;
-  createChat(projectId: number): Promise<Chat | null>;
+  createChat(projectId: number, coordinator?: boolean): Promise<Chat | null>;
   reorderChat(id: number, targetId: number, placement: "before" | "after"): Promise<void>;
   updateChat(id: number, patch: Parameters<typeof api.updateChat>[1]): Promise<void>;
   deleteChat(id: number, target?: import("../../shared/types").ChatDeleteTarget): Promise<void>;
@@ -400,9 +400,9 @@ export const useStore = create<State>((set, get) => ({
       };
     });
   },
-  async createChat(projectId) {
+  async createChat(projectId, coordinator) {
     try {
-      const c = await api.createChat(projectId);
+      const c = await api.createChat(projectId, coordinator);
       set((s) => ({ chats: [c, ...s.chats.filter(x => x.id !== c.id)] }));
       await get().select({ chatId: c.id });
       return c;

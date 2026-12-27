@@ -224,7 +224,7 @@ export function createRemoteApi(hooks: RemoteApiHooks): RemoteApi {
       const r = await get<{ chats: Chat[] }>(url("/api/chats"));
       return r.chats;
     },
-    createChat: async projectId => (await post<RemoteChatResponse>(url("/api/chats"), { projectId })).chat,
+    createChat: async (projectId, coordinator) => (await post<RemoteChatResponse>(url("/api/chats"), { projectId, coordinator })).chat,
     async reorderChat(id, targetId, placement) {
       return (await post<{ chats: Chat[] }>(url("/api/chats/:id/reorder", id), { targetId, placement })).chats;
     },

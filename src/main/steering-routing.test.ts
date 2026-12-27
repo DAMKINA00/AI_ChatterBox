@@ -135,6 +135,7 @@ test("default input immediately steers the same master, preserves workers, and r
     const before = Date.now();
     await f.chats.send(f.chat.id, "new constraint", []);
     assert.match(sent, /new constraint/);
+    assert.equal(f.engine.takeQueued(f.chat.id), "", "native steering must not be replayed by another tool");
     assert.equal(f.inst.queued.length, 0);
     assert.match(f.inst.text, /new constraint/);
     assert.deepEqual(f.store.listAgents(f.chat.id).map((a) => a.key), [worker.key]);
@@ -222,12 +223,28 @@ test("immediate direct question does not downgrade delegated work or its indepen
     assert.equal((await f.engine.call(f.chat.id, "orch", "route_request", args)).isError, false);
     assert.equal(f.inst.mode, "delegated");
     assert.equal((f.inst as any).dualInvestigation, true);
-    const blocked = await f.engine.call(f.chat.id, "orch", "checklist", { steps: [] });
-    assert.equal(blocked.isError, true);
-    assert.match(blocked.content[0].text, /먼저 직접 답변/);
+    const progress = await f.engine.call(f.chat.id, "orch", "checklist", { steps: [{ title: "기존 작업 계속", status: "inProgress" }] });
+    assert.equal(progress.isError, false, "progress updates do not block a pending user question");
     f.engine.observe(f.chat.id, "orch", { type: "text", text: "네, 현재 확인한 설정은 클로드 전용입니다." });
     assert.equal((await f.engine.call(f.chat.id, "orch", "checklist", { steps: [{ title: "기존 작업 계속", status: "inProgress" }] })).isError, false);
     assert.equal((await f.engine.call(f.chat.id, "orch", "route_request", args)).isError, true);
+  } finally { await f.close(); }
+});
+
+test("follow-up work can start before a text reply, and a public master reply clears the pending flag", async () => {
+  const f = fixture();
+  try {
+    f.chats.liveDriver = () => ({ running: true, steer: async () => true } as any);
+    await f.chats.send(f.chat.id, "설명서도 작성해줘", [], "now");
+    let started = 0;
+    f.engine.askTool = async () => { started++; return { content: [{ type: "text", text: "ok" }] }; };
+    await f.engine.call(f.chat.id, "orch", "ask", { to: "one" });
+    assert.equal(started, 1);
+    assert.equal((f.inst as any).pendingImmediate, true);
+    await f.engine.call(f.chat.id, "orch", "send_message", { to: "all", message: "설명서도 작업에 포함했습니다." });
+    assert.equal((f.inst as any).pendingImmediate, false);
+    await f.engine.call(f.chat.id, "orch", "ask_parallel", { tasks: [{ to: "two" }, { to: "three" }] });
+    assert.equal(started, 3);
   } finally { await f.close(); }
 });
 
@@ -252,6 +269,21 @@ test("immediate input releases parallel master waits without completing or cance
     await new Promise((r) => setImmediate(r));
     assert.equal(finished, 2);
   } finally { completions.forEach((complete) => complete()); await f.close(); }
+});
+
+test("a waiting master receives text once even when the CLI steering channel is stalled", async () => {
+  const f = fixture();
+  let finish!: () => void;
+  let native = 0;
+  try {
+    f.engine.askTool = () => new Promise(resolve => { finish = () => resolve({ content: [] }); });
+    f.chats.liveDriver = () => ({ running: true, steer: async () => { native++; return false; } } as any);
+    const result = f.engine.call(f.chat.id, "orch", "ask", {});
+    await f.chats.send(f.chat.id, "priority text", [], "now");
+    assert.equal(native, 0);
+    assert.equal(textOf(await result).split("priority text").length, 2);
+    assert.equal(f.engine.takeQueued(f.chat.id), "");
+  } finally { finish?.(); await f.close(); }
 });
 
 test("older CLI can receive immediate input through its pending app consult result", async () => {

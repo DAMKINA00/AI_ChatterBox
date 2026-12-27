@@ -1,6 +1,7 @@
 // Renderer responsiveness under a large history and a sustained text stream.
 // The app, database, events, and screenshot all live under one scratch directory.
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -162,16 +163,20 @@ try {
   page = fixture.page;
   await installMocks(app);
 
-  const ids = await page.evaluate(async folder => {
+  const projectId = await page.evaluate(async folder => {
     const project = await window.chatterbox.createProject({ name: "렌더러 응답성 fixture", folder, settings: {} });
-    if (!project) throw new Error("fixture project was not created");
-    const historyChat = await window.chatterbox.createChat(project.id);
-    const emptyChat = await window.chatterbox.createChat(project.id);
-    if (!historyChat || !emptyChat) throw new Error("fixture chats were not created");
-    await window.chatterbox.updateChat(historyChat.id, { title: "합성 이력 fixture", status: "working" });
-    await window.chatterbox.updateChat(emptyChat.id, { title: "빈 fixture" });
-    return { historyChat: historyChat.id, emptyChat: emptyChat.id };
+    return project.id;
   }, data);
+  // The public createChat API now reuses a single hidden draft until its first real message.
+  // Seed two published chats directly in the isolated database without launching real CLIs.
+  const db = new DatabaseSync(join(data, "chatterbox.db"));
+  const ids = {};
+  try {
+    const insert = db.prepare("INSERT INTO chats(project_id,title,status,created_at,last_active_at) VALUES (?,?,?, ?,?)");
+    const now = Date.now();
+    ids.historyChat = Number(insert.run(projectId, "합성 이력 fixture", "working", now, now).lastInsertRowid);
+    ids.emptyChat = Number(insert.run(projectId, "빈 fixture", "idle", now, now).lastInsertRowid);
+  } finally { db.close(); }
 
   const history = buildHistory(ids.historyChat);
   check("synthetic history has the expected event volume", history.length >= 6_500 && history.length <= 7_000, history.length);
@@ -308,11 +313,8 @@ try {
     const messages = [...document.querySelectorAll('[data-testid="agent-message"]')];
     return messages.some(element => element.textContent?.includes(text));
   }, STREAM_FINAL_TEXT, { timeout: 5_000 });
-  const finalMessage = await page.locator('[data-testid="agent-message"]').last().evaluate(element => {
-    const content = [...element.querySelectorAll("div")].find(node =>
-      node.classList.contains("group") && node.classList.contains("relative") && node.parentElement?.classList.contains("min-w-0"));
-    return content?.textContent?.trim() ?? "";
-  });
+  const finalMessage = (await page.locator('[data-testid="agent-message"][data-role="orch"]').last()
+    .locator(".prose-chat").innerText()).trim();
   const afterStream = await page.evaluate(() => ({
     marker: [...document.querySelectorAll('[data-testid="agent-message"]')].some(element => element.textContent?.includes("renderer-history-001-1")),
     toolGroups: document.querySelectorAll('[data-testid="task-list-group"]').length,

@@ -113,7 +113,7 @@ function startDesktopServices() {
     },
   });
   tray = new AppTray({
-    window: () => win && !win.isDestroyed() ? win : null, createWindow, chats: () => chatCache, quit: () => app.quit(),
+    window: () => win && !win.isDestroyed() ? win : null, createWindow, recoverWindow: () => void recoverWindow().catch(reportDesktopError), chats: () => chatCache, quit: () => app.quit(),
     keepAlive: () => !!usage?.snapshot().enabled || !!usage?.snapshot().running,
     extraMenu: () => suiteMenu(usage!.snapshot(), updates!.state, {
       enable: enabled => { void usage!.setEnabled(enabled).then(() => enabled ? usage!.command("show") : undefined).catch(reportDesktopError); },
@@ -145,6 +145,27 @@ function persistBounds() {
   return core?.call("window:save", [bounds], 5_000).catch(() => undefined);
 }
 
+// The renderer may stop pumping events even while its OS window and all workers remain alive.
+// Keep the tray and the core independent of renderer IPC, including the recovery confirmation.
+let recovering = false;
+async function recoverWindow() {
+  if (recovering || quitting || applyingUpdate) return;
+  const previous = win;
+  if (!previous || previous.isDestroyed()) return createWindow();
+  recovering = true;
+  try {
+    const { response } = await dialog.showMessageBox({
+      type: "question", title: "AI ChatterBox", message: "채팅 화면을 새 창에서 다시 열까요?",
+      detail: "실행 중인 작업과 저장된 대화는 유지됩니다. 보내지 않은 입력과 첨부 선택은 사라질 수 있습니다.",
+      buttons: ["화면 복구", "취소"], defaultId: 0, cancelId: 1,
+    });
+    if (response !== 0 || quitting || applyingUpdate || previous !== win || previous.isDestroyed()) return;
+    // Replace only this BrowserWindow. Never close the last window before its replacement exists.
+    createWindow();
+    previous.destroy();
+  } finally { recovering = false; }
+}
+
 function createWindow() {
   const b = hideTestWindow ? { x: -4000, y: 40, width: 1320, height: 860 } : savedBounds();
   win = new BrowserWindow({
@@ -156,7 +177,8 @@ function createWindow() {
   });
   win.on("page-title-updated", event => event.preventDefault());
   if ("maximized" in b && b.maximized) win.maximize();
-  win.once("ready-to-show", () => win?.show());
+  const created = win;
+  win.once("ready-to-show", () => { if (win === created) created.show(); });
   win.on("resize", () => { if (!quitting) void persistBounds(); });
   win.on("move", () => { if (!quitting) void persistBounds(); });
   win.on("close", event => {
@@ -172,7 +194,7 @@ function createWindow() {
   });
   if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL);
   else void win.loadFile(join(import.meta.dirname, "../renderer/index.html"));
-  win.on("closed", () => { win = null; });
+  win.on("closed", () => { if (win === created) win = null; });
 }
 
 function registerUi(channels: string[], rpc: CoreRpc) {

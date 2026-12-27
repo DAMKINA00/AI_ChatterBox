@@ -74,7 +74,7 @@ export const REMOTE_CHAT_KEYS = [
   "id", "projectId", "title", "status", "unread", "archived", "createdAt", "lastActiveAt", "draft", "sidebarOrder", "goal", "fork",
   "orchestratorModelOverride", "claudeModelOverride", "codexModelOverride", "geminiModelOverride", "grokModelOverride", "deepseekModelOverride",
   "orchestratorEffortOverride", "claudeEffortOverride", "codexEffortOverride", "geminiEffortOverride", "grokEffortOverride", "deepseekEffortOverride",
-  "approvalModeOverride", "planMode",
+  "approvalModeOverride", "planMode", "projectCoordinator",
 ] as const satisfies readonly (keyof Chat)[];
 /** Worker fields the remote page uses (allow-list): no CLI session id, no CLI account ids. */
 export const REMOTE_AGENT_KEYS = ["id", "chatId", "key", "kind", "number", "nickname", "job", "status", "createdAt"] as const satisfies readonly (keyof ChatAgent)[];
@@ -211,10 +211,10 @@ export class RemoteFeatures {
     }
     if (post && path === "/api/projects") { await this.createProject(req, res, session); return true; }
     if (post && path === "/api/chats") {
-      const { projectId } = await this.ctx.body(req);
+      const { projectId, coordinator } = await this.ctx.body(req);
       if (!Number.isSafeInteger(projectId)) throw new HttpError(400, "프로젝트를 선택하세요.");
       if ((await this.project(projectId)).archived) throw new HttpError(409, "보관된 프로젝트에는 채팅을 만들 수 없습니다.");
-      const created = await call("chats:create", [projectId]) as Chat;
+      const created = await call("chats:create", coordinator === true ? [projectId, true] : [projectId]) as Chat;
       // chats:create does not emit; an empty update announces the chat to the desktop window and the stream.
       const chat = await call("chats:update", [created.id, {}]) as Chat;
       this.ctx.audit(session, "chat.create", `채팅 ${chat.id}`, chat.title);

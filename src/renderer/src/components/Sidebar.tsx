@@ -389,10 +389,13 @@ function ProjectNode({
   const [dragged, setDragged] = useState<number | null>(null);
   const [drop, setDrop] = useState<{ id: number; placement: "before" | "after" } | null>(null);
   const mobile = useMobile();
+  const coordinator = chats.find(c => c.projectCoordinator);
+  const threads = chats.filter(c => !c.projectCoordinator);
   const shown = query
-    ? chats.filter((c) => c.title.toLowerCase().includes(query) || hits.has(c.id) || project.name.toLowerCase().includes(query))
-    : chats;
-  if (query && shown.length === 0) return null;
+    ? threads.filter((c) => c.title.toLowerCase().includes(query) || hits.has(c.id) || project.name.toLowerCase().includes(query))
+    : threads;
+  const showCoordinator = !query || (coordinator && (coordinator.title.includes(query) || hits.has(coordinator.id)));
+  if (query && shown.length === 0 && !showCoordinator) return null;
   const open = expanded || !!query;
   const finishDrag = () => { setDragged(null); setDrop(null); };
   const dropPosition = (e: DragEvent<HTMLDivElement>) =>
@@ -455,6 +458,14 @@ function ProjectNode({
       </ItemMenus>
       {open && (
         <div className="ml-3 border-l pl-1.5">
+          {showCoordinator && (coordinator ? (
+            <ChatNode chat={coordinator} now={now} onRename={onRename} onConfirm={onConfirm} reorder={false} />
+          ) : !project.archived && (
+            <button type="button" className={cn("mb-1 flex h-8 w-full items-center gap-2 rounded-md px-2 text-[12.5px] font-medium text-orch hover:bg-orch/10", mobile && "h-11")}
+              data-testid="open-project-conversation" onClick={() => void createChat(project.id, true)}>
+              <Workflow className="size-3.5" /> 프로젝트 대화
+            </button>
+          ))}
           {shown.map((c, index) => (
             <ChatNode key={c.id} chat={c} now={now} onRename={onRename} onConfirm={onConfirm}
               dragging={dragged === c.id} drop={drop?.id === c.id ? drop.placement : undefined}
@@ -512,13 +523,13 @@ function ChatNode({
   reorder?: boolean;
   onRename: (kind: "chat" | "project", id: number, title: string) => void;
   onConfirm: (c: ConfirmAction) => void;
-  dragging: boolean;
+  dragging?: boolean;
   drop?: "before" | "after";
-  onDragStart: (e: DragEvent<HTMLDivElement>) => void;
-  onDragEnd: () => void;
-  onDragOver: (e: DragEvent<HTMLDivElement>) => void;
-  onDragLeave: () => void;
-  onDrop: (e: DragEvent<HTMLDivElement>) => void;
+  onDragStart?: (e: DragEvent<HTMLDivElement>) => void;
+  onDragEnd?: () => void;
+  onDragOver?: (e: DragEvent<HTMLDivElement>) => void;
+  onDragLeave?: () => void;
+  onDrop?: (e: DragEvent<HTMLDivElement>) => void;
   moveUp?: () => void;
   moveDown?: () => void;
 }) {
@@ -589,6 +600,20 @@ function ChatNode({
       },
     },
   ];
+
+  if (chat.projectCoordinator) {
+    const menu = actions.filter(a => a.icon === Trash2 || a.icon === ArchiveRestore);
+    return (
+      <div className={cn("group mb-1 flex items-center rounded-md text-orch hover:bg-orch/10", active && "bg-orch/15")} data-testid="project-conversation">
+        <button type="button" onClick={() => void select({ chatId: chat.id })} aria-current={active ? "page" : undefined}
+          className={cn("flex h-8 min-w-0 flex-1 items-center gap-2 px-2 text-[12.5px] font-medium", mobile && "h-11")}>
+          <Workflow className="size-3.5 shrink-0" /> 프로젝트 대화
+          <StatusIcon status={chat.status} unread={chat.unread} chatId={chat.id} />
+        </button>
+        <MoreMenu actions={menu} label="프로젝트 대화 메뉴" touch={mobile} />
+      </div>
+    );
+  }
 
   return (
     <div data-testid="chat-node" data-chat-id={chat.id}>

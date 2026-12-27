@@ -10,6 +10,7 @@ import { ChatNotifications, type ChatNotice } from "./chat-notifications";
 export interface TrayHost {
   window(): BrowserWindow | null;
   createWindow(): void;
+  recoverWindow(): void;
   chats(): Chat[];
   quit(): void;
   keepAlive?(): boolean;
@@ -43,6 +44,7 @@ export class AppTray {
           label: "보기",
           submenu: [
             { role: "reload", label: "새로 고침" },
+            { label: "채팅 화면 복구", click: () => this.host.recoverWindow() },
             { role: "toggleDevTools", label: "개발자 도구" },
             { type: "separator" },
             { role: "zoomIn", label: "크게" },
@@ -91,6 +93,7 @@ export class AppTray {
         { label: n ? `작업 중 ${n}개` : "진행 중인 작업 없음", enabled: false },
         { type: "separator" },
         { label: "열기", click: () => this.show() },
+        { label: "채팅 화면 복구", click: () => this.host.recoverWindow() },
         ...(this.host.extraMenu?.() ?? []),
         { type: "separator" },
         { label: "종료", click: () => void this.confirmQuit() },

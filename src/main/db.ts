@@ -261,6 +261,7 @@ const toChat = (r: Row): Chat => ({
   archived: !!r.archived,
   createdAt: r.created_at,
   lastActiveAt: r.last_active_at,
+  ...(r.project_coordinator ? { projectCoordinator: true } : {}),
   draft: !!r.draft,
   sidebarOrder: r.sidebar_order,
   ...(r.fork_json ? { fork: JSON.parse(r.fork_json) } : {}),
@@ -487,6 +488,8 @@ export class Store {
     add("consults", "assignment_json", "assignment_json TEXT");
     add("consults", "interrupted_by", "interrupted_by TEXT");
     add("chats", "fork_json", "fork_json TEXT");
+    add("chats", "project_coordinator", "project_coordinator INTEGER NOT NULL DEFAULT 0");
+    this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS one_project_coordinator ON chats(project_id) WHERE project_coordinator = 1");
     add("chats", "draft", "draft INTEGER NOT NULL DEFAULT 0");
     add("chats", "sidebar_order", "sidebar_order INTEGER NOT NULL DEFAULT 0");
     add("chats", "plan_mode", "plan_mode INTEGER NOT NULL DEFAULT 0");
@@ -606,7 +609,22 @@ export class Store {
       .run(projectId, title, now, now, draft ? 1 : 0, draft ? 0 : this.nextSidebarOrder(projectId));
     return this.chat(Number(r.lastInsertRowid))!;
   }
-  /** Reopen the project's unpublished composer instead of accumulating empty chats. */
+  projectConversation(projectId: number): Chat {
+    const project = this.project(projectId);
+    if (!project || project.archived) throw new Error("사용할 수 없는 프로젝트입니다.");
+    const row = this.db.prepare("SELECT * FROM chats WHERE project_id = ? AND project_coordinator = 1").get(projectId);
+    if (row) return row.archived ? this.updateChat(Number(row.id), { archived: false }) : toChat(row);
+    const now = Date.now();
+    const result = this.db.prepare("INSERT INTO chats(project_id,title,created_at,last_active_at,project_coordinator) VALUES (?, ?, ?, ?, 1)")
+      .run(projectId, "프로젝트 대화", now, now);
+    return this.chat(Number(result.lastInsertRowid))!;
+  }
+
+  projectThreads(projectId: number): Chat[] {
+    return this.db.prepare(`SELECT * FROM chats WHERE project_id = ? AND project_coordinator = 0
+      AND archived = 0 AND draft = 0 ORDER BY last_active_at DESC, id DESC`).all(projectId).map(toChat);
+  }
+
   createDraftChat(projectId: number): Chat {
     const existing = this.db.prepare("SELECT * FROM chats WHERE project_id = ? AND draft = 1 ORDER BY id DESC LIMIT 1").get(projectId);
     return existing ? toChat(existing) : this.createChat(projectId, "새 채팅", true);
@@ -804,9 +822,13 @@ export class Store {
       .run(chatId, node, role, at, event.type, JSON.stringify(event));
     return { id: Number(r.lastInsertRowid), chatId, node, role, at, event };
   }
-  events(chatId: number): TimelineEvent[] {
+  events(chatId: number, projection?: "plan"): TimelineEvent[] {
+    // Plan reads run synchronously on the core's IPC thread. Avoid parsing tool output,
+    // token streams and past worker sessions while new input is waiting.
     return this.db
-      .prepare("SELECT * FROM chat_events WHERE chat_id = ? ORDER BY id")
+      .prepare(projection === "plan"
+        ? "SELECT * FROM chat_events INDEXED BY chat_events_chat_type WHERE chat_id = ? AND type IN ('user','plan_update','plan_state') ORDER BY id"
+        : "SELECT * FROM chat_events WHERE chat_id = ? ORDER BY id")
       .all(chatId)
       .map((r: Row) => ({ id: r.id, chatId: r.chat_id, node: r.node, role: r.role, at: r.ts, event: JSON.parse(r.payload_json) }));
   }
@@ -828,6 +850,34 @@ export class Store {
     `).get(chatId) as Row | undefined;
     return row?.payload_json ? JSON.parse(row.payload_json) : undefined;
   }
+  /** Only a bounded excerpt of the current exchange leaves its thread. */
+  threadPreview(chatId: number) {
+    const request = this.db.prepare(`SELECT id, substr(json_extract(payload_json,'$.text'),1,400) AS message
+      FROM chat_events WHERE chat_id=? AND type='user' ORDER BY id DESC LIMIT 1`).get(chatId);
+    const reply = this.db.prepare(`SELECT substr(json_extract(payload_json,'$.text'),1,900) AS message
+      FROM chat_events WHERE chat_id=? AND id>? AND node='orch' AND role='orch' AND type='text'
+      ORDER BY id DESC LIMIT 1`).get(chatId, request?.id ?? 0);
+    return { request: request?.message, reply: reply?.message };
+  }
+
+  /** A later direct user turn must not send its result to a previous project assignment. */
+  coordinatorForTurn(chat: Chat): number | undefined {
+    const parent = this.db.prepare("SELECT id FROM chats WHERE project_id=? AND project_coordinator=1 AND archived=0").get(chat.projectId);
+    if (!parent) return;
+    const latest = this.db.prepare("SELECT id FROM chat_events WHERE chat_id=? AND type='user' ORDER BY id DESC LIMIT 1").get(chat.id);
+    if (!latest) return;
+    const receipt = this.db.prepare(`SELECT 1 FROM chat_events WHERE chat_id=? AND type='notice' AND id>?
+      AND json_extract(payload_json,'$.threadId')=? AND json_extract(payload_json,'$.threadEventId')=? LIMIT 1`)
+      .get(parent.id, latest.id, chat.id, latest.id);
+    return receipt ? Number(parent.id) : undefined;
+  }
+
+  dispatchedThreads(chatId: number, instructionId: number): number[] {
+    return this.db.prepare(`SELECT json_extract(payload_json,'$.threadId') AS target FROM chat_events
+      WHERE chat_id=? AND type='notice' AND id>? AND json_extract(payload_json,'$.sourceInstruction')=?`)
+      .all(chatId, instructionId, instructionId).map(r => Number(r.target));
+  }
+
   latestForkAnchor(chatId: number): { id: number; preview: string } | null {
     const row = this.db.prepare(`
       SELECT id, substr(json_extract(payload_json, '$.text'), 1, 240) AS preview

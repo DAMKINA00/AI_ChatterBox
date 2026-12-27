@@ -323,6 +323,8 @@ export interface Chat {
   archived: boolean;
   createdAt: number;
   lastActiveAt: number;
+  /** Dedicated project-level routing conversation. Never a worker target. */
+  projectCoordinator?: boolean;
   /** Unsent composer, hidden from chat lists until its first user message. */
   draft?: boolean;
   /** Persisted sidebar position, independent of message activity (higher first). */
@@ -474,7 +476,7 @@ export type AgentEvent =
   | { type: "plan_state"; state: PlanState; planId?: number; reason?: string; version?: number }
   | { type: "goal_update"; goal: ChatGoal | null }
   | { type: "turn_end"; ok: boolean; error?: string; interrupted?: boolean }
-  | { type: "notice"; text: string; cliAccountId?: CliAccountId }
+  | { type: "notice"; text: string; cliAccountId?: CliAccountId; threadId?: number; sourceInstruction?: number; threadEventId?: number }
   | { type: "error"; message: string; kind?: "auth" | "missing_cli" | "process" };
 
 /**
@@ -594,7 +596,7 @@ export interface ChatterBoxApi {
   pickFolder(): Promise<string | null>;
   // chats
   listChats(): Promise<Chat[]>;
-  createChat(projectId: number): Promise<Chat>;
+  createChat(projectId: number, coordinator?: boolean): Promise<Chat>;
   reorderChat(id: number, targetId: number, placement: "before" | "after"): Promise<Chat[]>;
   /** New idle chat in the same project holding a read-only copy of the conversation; files are shared. */
   forkChat(chatId: number, options: ChatForkOptions): Promise<Chat>;

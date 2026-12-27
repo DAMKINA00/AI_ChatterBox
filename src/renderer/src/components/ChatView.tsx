@@ -1,5 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowLeft, BarChart3, Check, ChevronDown, History, ImagePlus, ListChecks, Loader2, Paperclip, Pause, Play, RotateCcw, Search, SendHorizontal, ShieldCheck, SlidersHorizontal, Square, Workflow, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, BarChart3, Check, ChevronDown, History, ImagePlus, ListChecks, Loader2, Plus, Pause, Play, RotateCcw, Search, ShieldCheck, SlidersHorizontal, Square, Workflow, X } from "lucide-react";
 import {
   APPROVAL_MODE_LABEL,
   AGENT_LABEL,
@@ -155,9 +155,10 @@ export function ChatView({ chat, project, node }: { chat: Chat; project: Project
     >
       <ChatHeader chat={chat} project={project} nodeLabel={nodeLabel} masterExpression={masterExpression} onSearch={() => setSearchOpen(true)} />
       <div role="status" aria-live="polite" aria-atomic="true" className="sr-only" data-testid="chat-status-announcer">{announcement}</div>
+      {chat.projectCoordinator && <ProjectThreads chat={chat} events={all} />}
       {!node && <ForkOrigin chat={chat} />}
       {!node && <GoalBar chat={chat} />}
-      {!node && plan && <PlanPanel chat={chat} plan={plan} askId={askId} version={plan.version ?? planVersion(all, plan.planId)} onRevise={() => composer.current?.focus()} />}
+      {!node && plan && <PlanPanel key={`${chat.id}:${plan.state === "proposed" ? plan.planId ?? "proposal" : "tasks"}`} chat={chat} plan={plan} askId={askId} version={plan.version ?? planVersion(all, plan.planId)} onRevise={() => composer.current?.focus()} />}
       {!node && !plan && chat.planMode && askId && <PlanAskNotice askId={askId} />}
       {!node && plan && planOmitted > 0 && (
         <div className="mx-auto mt-1 w-[min(860px,calc(100%-32px))] text-[11.5px] text-muted-foreground" data-testid="plan-steps-omitted">
@@ -213,6 +214,52 @@ function ProviderControls({ agent, apiProvider = agent === "deepseek", master = 
       finally { setChecking(false); }
     }}>{checking ? "확인 중…" : status}</button>}
   </div>;
+}
+
+const threadStatus: Record<ChatStatus, string> = {
+  idle: "대기", working: "작업 중", approval: "확인 필요", pausing: "중지 중",
+  paused: "일시 정지", done: "완료", error: "오류", interrupted: "중단됨",
+};
+
+function ProjectThreads({ chat, events }: { chat: Chat; events: TimelineEvent[] }) {
+  const chats = useStore(s => s.chats);
+  const select = useStore(s => s.select);
+  const [expanded, setExpanded] = useState(false);
+  const threads = useMemo(() => {
+    const assigned = new Map<number, number>();
+    for (const { event, id } of events) {
+      if (event.type === "notice" && event.threadId) assigned.set(event.threadId, id);
+    }
+    return chats.filter(c => c.projectId === chat.projectId && !c.archived && !c.draft && !c.projectCoordinator)
+      .sort((a,b) => (assigned.get(b.id) ?? 0) - (assigned.get(a.id) ?? 0) || b.lastActiveAt - a.lastActiveAt);
+  }, [chat.projectId, chats, events]);
+  const working = threads.filter(c => c.status === "working").length;
+  const waiting = threads.filter(c => c.status === "approval").length;
+  return (
+    <section className="shrink-0 border-b bg-card/50 px-4 py-2 text-[12px]" data-testid="project-threads">
+      <div className="mx-auto max-w-[860px]">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="flex items-center gap-1.5 font-medium"><Workflow className="size-3.5 text-orch" />작업 채팅 {threads.length}</span>
+          {working > 0 && <span className="text-orch">작업 중 {working}</span>}
+          {waiting > 0 && <span className="text-amber-500">확인 필요 {waiting}</span>}
+          {threads.length > 3 && <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
+            className="ml-auto rounded px-2 py-1 text-muted-foreground hover:bg-accent">{expanded ? "접기" : "전체 보기"}</button>}
+        </div>
+        <div className="mt-1 grid max-h-[22vh] gap-1 overflow-y-auto sm:grid-cols-2 xl:grid-cols-3">
+          {threads.slice(0, expanded ? threads.length : 3).map(t => (
+            <button key={t.id} type="button" title={t.title} onClick={() => void select({ chatId: t.id })}
+              className="flex min-w-0 items-center gap-1.5 rounded-md border bg-background px-2 py-1.5 text-left hover:border-orch/50 hover:bg-accent">
+              <StatusIcon status={t.status} unread={t.unread} chatId={t.id} />
+              <span className="text-muted-foreground">#{t.id}</span>
+              <span className="min-w-0 flex-1 truncate">{t.title}</span>
+              <span className={cn("shrink-0 text-[11px] text-muted-foreground", t.status === "working" && "text-orch", t.status === "approval" && "text-amber-500")}>{threadStatus[t.status]}</span>
+            </button>
+          ))}
+        </div>
+        <p className="mt-1 text-[11.5px] text-muted-foreground">관련 작업은 기존 채팅에 이어서, 독립적인 일은 새 채팅에 맡깁니다. 각 채팅에서 승인하거나 중지할 수 있습니다.</p>
+      </div>
+    </section>
+  );
 }
 
 function ChatHeader({ chat, project, nodeLabel, masterExpression, onSearch }: { chat: Chat; project: Project; nodeLabel: string | null; masterExpression: AgentExpression; onSearch: () => void }) {
@@ -275,7 +322,7 @@ function ChatHeader({ chat, project, nodeLabel, masterExpression, onSearch }: { 
       <div className={cn("flex w-full min-w-0 max-w-full items-center gap-2 overflow-x-auto whitespace-nowrap", mobile && "flex-wrap whitespace-normal pb-1 [&_button]:min-h-11")} data-testid="chat-header-master-row">
         <ProviderControls agent={orch.agent} master>
           <AgentAvatar kind="orch" expression={masterExpression} size={24} alt="마스터 캐릭터" />
-          <span className="text-[12px] text-muted-foreground">마스터</span>
+          <span className="text-[12px] text-muted-foreground">{chat.projectCoordinator ? "코디네이터" : "마스터"}</span>
           <ModelPicker
             compact
             agents={["claude", "codex", "gemini", "grok", "deepseek"]}
@@ -304,9 +351,9 @@ function ChatHeader({ chat, project, nodeLabel, masterExpression, onSearch }: { 
             ariaLabel="이 채팅의 마스터 추론 수준"
           />
         </ProviderControls>
-        <ApprovalModePicker chat={chat} project={project} />
+        {!chat.projectCoordinator && <ApprovalModePicker chat={chat} project={project} />}
       </div>
-      <div className={cn("flex w-full min-w-0 max-w-full items-center gap-3 overflow-x-auto whitespace-nowrap", mobile && "flex-wrap gap-x-3 gap-y-1.5 whitespace-normal pb-1 [&_button]:min-h-11")} data-testid="chat-header-agents-row">
+      {!chat.projectCoordinator && <div className={cn("flex w-full min-w-0 max-w-full items-center gap-3 overflow-x-auto whitespace-nowrap", mobile && "flex-wrap gap-x-3 gap-y-1.5 whitespace-normal pb-1 [&_button]:min-h-11")} data-testid="chat-header-agents-row">
         <ProviderControls agent="claude">
           <AgentAvatar kind="claude" size={24} alt="클로드 캐릭터" />
           <span className="text-[12px] text-muted-foreground">클로드</span>
@@ -366,7 +413,7 @@ function ChatHeader({ chat, project, nodeLabel, masterExpression, onSearch }: { 
             onReset={() => void updateChat(chat.id, { deepseekModelOverride: null })}
             resetLabel={`프로젝트 값 사용 (${label("deepseek", project.settings.deepseekModel)})`} />
         </ProviderControls>
-      </div>
+      </div>}
       </>}
     </header>
   );
@@ -555,7 +602,7 @@ function Timeline({ items, chatId, role, busy, awaitingUser, lastActiveAt, instr
           setAtBottom(bottom);
         }}
       >
-        <div className="mx-auto max-w-[860px] px-6 py-6">
+        <div className={cn("mx-auto py-6", masterView ? "max-w-[784px] px-4 sm:px-6" : "max-w-[860px] px-6")}>
           {loading && loadError ? (
             <div className="flex flex-col items-center gap-3 py-20 text-center text-[13px]" role="alert" data-testid="history-error">
               <div className="text-destructive">대화 기록을 불러오지 못했습니다.</div>
@@ -567,9 +614,9 @@ function Timeline({ items, chatId, role, busy, awaitingUser, lastActiveAt, instr
               <Loader2 className="size-5 animate-spin" />
             </div>
           ) : empty ? (
-            <EmptyChat />
+            <EmptyChat chatId={chatId} />
           ) : (
-            <ItemList items={history} chatId={chatId} live={busy} older={hasOlder ? { loading: loadingOlder, load: loadOlder } : undefined} />
+            <ItemList items={history} conversation={masterView} chatId={chatId} live={busy} older={hasOlder ? { loading: loadingOlder, load: loadOlder } : undefined} />
           )}
           {awaitingUser && <div className="mt-4 flex items-center gap-2 text-[12px] text-warning" data-testid="awaiting-user">
             <ShieldCheck className="size-3.5" /> 사용자 응답 대기
@@ -686,15 +733,18 @@ function OlderApprovals({ chatId, before, first, total: firstTotal }: { chatId: 
   );
 }
 
-function EmptyChat() {
+function EmptyChat({ chatId }: { chatId: number }) {
+  const project = useStore(s => s.chats.find(chat => chat.id === chatId)?.projectCoordinator);
   return (
     <div className="flex flex-col items-center gap-3 py-20 text-center">
       <div className="flex size-12 items-center justify-center rounded-2xl bg-gradient-to-br from-claude via-gemini to-gpt text-white shadow">
         <Workflow className="size-6" />
       </div>
-      <div className="text-[15px] font-semibold">무엇을 할까요?</div>
+      <div className="text-[21px] font-semibold tracking-tight">{project ? "프로젝트에 어떤 일을 맡길까요?" : "무엇을 할까요?"}</div>
       <div className="max-w-md text-[13px] leading-relaxed text-muted-foreground">
-        원하는 결과를 적어 주세요. 마스터가 필요에 따라 작업자를 배정하고 결과를 정리합니다. 실행 전에 작업 분류와 담당을 확인하려면 아래의 <strong className="font-medium text-foreground">계획 모드</strong>를 켜고 보내세요(<Kbd>Alt+P</Kbd>).
+        {project ? <>기존 채팅의 번호나 제목을 알려 주세요. 독립적인 작업은 새 채팅에 맡길 수 있습니다.<br />
+          예시 · “로그인 수정은 기존 채팅에서 이어가고, 사용 설명서는 새 채팅에서 작성해 줘.”</> : <>
+        파일을 끌어 놓거나 메시지를 입력하세요. 먼저 계획을 보려면 <Kbd>Alt+P</Kbd>를 누르세요.</>}
       </div>
     </div>
   );
@@ -808,7 +858,7 @@ const Composer = forwardRef<ComposerHandle, { chat: Chat; project: Project; busy
   const [menuClosed, setMenuClosed] = useState(false);
   const [statusOpen, setStatusOpen] = useState(false);
   const slashQuery = /^\/(\S*)$/.exec(text)?.[1];
-  const menu = slashQuery !== undefined && !menuClosed ? SLASH_COMMANDS.filter((c) => c.name.startsWith(slashQuery.toLowerCase())) : [];
+  const menu = slashQuery !== undefined && !menuClosed ? SLASH_COMMANDS.filter((c) => (!chat.projectCoordinator || ["stop", "new", "status", "model"].includes(c.name)) && c.name.startsWith(slashQuery.toLowerCase())) : [];
   useEffect(() => {
     setMenuIndex(0);
     if (!text.startsWith("/")) setMenuClosed(false);
@@ -885,7 +935,7 @@ const Composer = forwardRef<ComposerHandle, { chat: Chat; project: Project; busy
   const canSend = (!!text.trim() || attachments.length > 0) && !uploading && !pauseInFlight && !planBusy && (!unavailableMaster || text.trim().startsWith("/"));
   const togglePlanMode = useCallback(async () => {
     // Serialized with sends: no toggle while a send is in flight, no send while a toggle settles.
-    if (planTarget !== null || sending) return;
+    if (chat.projectCoordinator || planTarget !== null || sending) return;
     const target = !planMode;
     setPlanTarget(target);
     try {
@@ -894,7 +944,7 @@ const Composer = forwardRef<ComposerHandle, { chat: Chat; project: Project; busy
       setPlanTarget(null);
       toast(errorMessage(e));
     }
-  }, [chat.id, planMode, planTarget, sending, toast]);
+  }, [chat.id, chat.projectCoordinator, planMode, planTarget, sending, toast]);
   useEffect(() => {
     const keydown = (e: KeyboardEvent) => {
       if (!isPlanHotkey(e) || document.querySelector('[role="dialog"]')) return;
@@ -955,7 +1005,7 @@ const Composer = forwardRef<ComposerHandle, { chat: Chat; project: Project; busy
     <div className={cn("px-4 pt-1 pb-4", mobile && "px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]")} data-testid="composer">
       <StatusDialog open={statusOpen} onOpenChange={setStatusOpen} chat={chat} project={project} />
       {unavailableMaster && <p role="status" data-testid="antigravity-master-unavailable" className="mx-auto mb-2 max-w-[860px] text-[12px] text-muted-foreground">Antigravity CLI(agy) 미설치로 마스터가 비활성화되었습니다. 다른 마스터를 선택하거나 설치 후 다시 확인하세요.</p>}
-      <div className={cn("relative mx-auto max-w-[860px] rounded-2xl border bg-card shadow-sm transition-colors", planActive ? "border-orch/70 ring-2 ring-orch/20 focus-within:border-orch" : "focus-within:border-ring/60")} data-plan-mode={planActive || undefined}>
+      <div className={cn("relative mx-auto max-w-[768px] rounded-[24px] border bg-card shadow-[0_2px_12px_#00000008] transition-colors", planActive ? "border-orch/70 ring-2 ring-orch/20 focus-within:border-orch" : "focus-within:border-ring/60")} data-plan-mode={planActive || undefined}>
         {menu.length > 0 && (
           <div role="listbox" aria-label="명령" className="absolute bottom-full left-0 z-30 mb-2 w-96 overflow-hidden rounded-xl border bg-card p-1 shadow-xl" data-testid="slash-menu">
             {menu.map((c, i) => (
@@ -1000,8 +1050,8 @@ const Composer = forwardRef<ComposerHandle, { chat: Chat; project: Project; busy
           ref={area}
           value={text}
           aria-label="메시지 입력"
-          placeholder={paused ? "추가 지시는 재시작할 때 전달" : planActive ? "계획할 작업을 설명하세요 — 확인 후 실행" : mobile ? (busy ? "추가 지시 (즉시 전달 버튼)" : "원하는 결과를 입력하세요") : busy ? "추가 지시를 입력하세요. Enter 즉시 전달 · Alt+Enter 다음 단계 전달" : "원하는 결과를 입력하세요"}
-          className={cn("block max-h-60 w-full resize-none bg-transparent px-4 pt-3 pb-1 text-[14px] leading-relaxed outline-none select-text placeholder:text-muted-foreground", mobile && "max-h-40 text-[16px]")}
+          placeholder={chat.projectCoordinator ? "프로젝트에 필요한 작업을 입력하거나 #번호로 기존 채팅을 지정하세요" : paused ? "추가 지시는 재시작할 때 전달" : planActive ? "계획할 작업을 설명하세요 — 확인 후 실행" : busy ? "추가로 요청할 내용을 입력하세요" : "무엇을 도와드릴까요?  / 명령어"}
+          className={cn("block max-h-60 w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[14px] leading-relaxed outline-none select-text placeholder:text-muted-foreground", mobile && "max-h-40 text-[16px]")}
           onChange={(e) => setText(e.target.value)}
           onPaste={(e) => {
             const files = [...e.clipboardData.files];
@@ -1034,7 +1084,7 @@ const Composer = forwardRef<ComposerHandle, { chat: Chat; project: Project; busy
             }
           }}
         />
-        <div className="flex flex-wrap items-center gap-1 px-2 pb-2">
+        <div className="flex flex-wrap items-center gap-1 px-2.5 pb-2.5">
           <Tooltip content="파일 첨부">
             <Button
               variant="ghost"
@@ -1050,10 +1100,10 @@ const Composer = forwardRef<ComposerHandle, { chat: Chat; project: Project; busy
                 }
               }}
             >
-              <Paperclip />
+              <Plus />
             </Button>
           </Tooltip>
-          <Tooltip content={<span className="block max-w-72">{planTip} <Kbd>Alt+P</Kbd></span>}>
+          {!chat.projectCoordinator && <Tooltip content={<span className="block max-w-72">{planTip} <Kbd>Alt+P</Kbd></span>}>
             <button
               type="button"
               aria-pressed={planMode}
@@ -1065,19 +1115,19 @@ const Composer = forwardRef<ComposerHandle, { chat: Chat; project: Project; busy
               data-on={planMode}
               className={cn(
                 "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[12.5px] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-45 [&_svg]:size-4",
-                planMode ? "border-orch/60 bg-orch/12 text-orch hover:bg-orch/18" : "border-border text-muted-foreground hover:bg-accent hover:text-foreground",
+                planMode ? "border-orch/60 bg-orch/12 text-orch hover:bg-orch/18" : "border-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
                 mobile && "h-11",
               )}
             >
               {planBusy ? <Loader2 className="animate-spin" /> : <ListChecks />}
               계획 모드
-              <span className={cn("rounded-full px-1.5 py-px text-[10.5px] leading-tight", planMode ? "bg-orch text-white" : "bg-muted text-muted-foreground")}>
+              <span className={cn("rounded-full px-1.5 py-px text-[10.5px] leading-tight", planMode ? "bg-orch text-white" : "sr-only")}>
                 {planMode ? (planActive ? "켜짐" : "다음 지시부터") : "꺼짐"}
               </span>
             </button>
-          </Tooltip>
+          </Tooltip>}
           <span className="ml-1 hidden text-[11.5px] text-muted-foreground xl:inline">
-            {busy && <><Kbd>Alt+Enter</Kbd> 다음 단계 · </>}
+            {busy && !chat.projectCoordinator && <><Kbd>Alt+Enter</Kbd> 다음 단계 · </>}
             <Kbd>Shift+Enter</Kbd> 줄바꿈
           </span>
           <div className="flex-1" />
@@ -1116,10 +1166,12 @@ const Composer = forwardRef<ComposerHandle, { chat: Chat; project: Project; busy
               </Button>
             </Tooltip>
           )}
-          {busy && <Button size="sm" variant="outline" onClick={() => void send("next")} disabled={!canSend} aria-label="다음 단계로 전달" title="Alt+Enter" data-testid="send-next" className={cn("rounded-full px-3.5", mobile && "h-11")}>{mobile ? "다음 단계" : "다음 단계 전달"}</Button>}
-          <Button size="sm" onClick={() => void send()} disabled={!canSend} aria-label={paused ? "지시 보관" : busy ? "마스터에게 즉시 전달" : planActive && !slashInput ? "계획 세우기" : "보내기"} title="Enter" data-testid="send" className={cn("rounded-full px-3.5", planActive && !slashInput && "bg-orch text-white hover:bg-orch/90", mobile && "h-11 px-4")}>
-            {planActive && !slashInput ? <ListChecks /> : <SendHorizontal />}
-            {paused ? "지시 보관" : busy ? "즉시 전달" : planActive && !slashInput ? "계획 세우기" : "보내기"}
+          {busy && !chat.projectCoordinator && <Button size="sm" variant="outline" onClick={() => void send("next")} disabled={!canSend} aria-label="다음 단계로 전달" title="Alt+Enter" data-testid="send-next" className={cn("rounded-full px-3.5", mobile && "h-11")}>{mobile ? "다음 단계" : "다음 단계 전달"}</Button>}
+          <Button size="icon-sm" onClick={() => void send()} disabled={!canSend}
+            aria-label={paused ? "지시 보관" : busy ? chat.projectCoordinator ? "다음 단계 전달" : "마스터에게 즉시 전달" : planActive && !slashInput ? "계획 세우기" : "보내기"}
+            title={paused ? "지시 보관" : busy && !chat.projectCoordinator ? "즉시 전달 (Enter)" : "보내기 (Enter)"} data-testid="send"
+            className={cn("size-8 rounded-full bg-foreground text-background hover:bg-foreground/85 disabled:opacity-30", planActive && !slashInput && "bg-orch text-white hover:bg-orch/90", mobile && "size-11")}>
+            <ArrowUp className="size-[18px]" strokeWidth={2.4} />
           </Button>
         </div>
       </div>

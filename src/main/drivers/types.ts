@@ -64,6 +64,8 @@ export interface DriverOptions {
   instructions?: string;
   /** Explicit read-only driver; independent of the session role. */
   readOnly?: boolean;
+  /** Project conversations can only invoke the coordinator's restricted local MCP registration. */
+  bridgeOnly?: boolean;
   /** Enable the Codex built-in web search only for an isolated read-only research turn. */
   publicWebResearch?: boolean;
   /** Codex thread config overrides (e.g. mcp_servers for the orchestrator's tools). */
