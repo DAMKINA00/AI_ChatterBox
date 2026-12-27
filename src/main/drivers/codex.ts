@@ -307,6 +307,9 @@ export class CodexDriver implements AgentDriver {
       for (const feature of ["shell_tool", "multi_agent", "multi_agent_v2", "apps", "plugins", "browser_use", "computer_use", "image_generation", "view_image", "hooks", "tool_suggest", "sleep_tool"])
         config[`features.${feature}`] = false;
       for (const name of Object.keys(inherited?.config?.mcp_servers ?? {})) config[`mcp_servers.${name}.enabled`] = false;
+      // Keep the current chat's own registration even if an inherited server has the same name.
+      if (this.opts.bridgeOnly && this.opts.codexConfig?.["mcp_servers.chatterbox_bridge.command"])
+        config["mcp_servers.chatterbox_bridge.enabled"] = true;
       this.opts.codexConfig = config;
       this.judgeConfigured = true;
     }

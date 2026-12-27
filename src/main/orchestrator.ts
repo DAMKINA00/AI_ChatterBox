@@ -2591,7 +2591,11 @@ export class Orchestrator {
       if (this.stopped.has(chat.id) || this.epochs.get(chat.id) !== epoch) return;
       const files = input.attachments.map(({ id, name }) => ({ id, name }));
       const context = { ...threadOverview(this.chats, chat.projectId), files };
-      await driver.send({ ...input, text: "[현재 프로젝트의 채팅과 첨부 · 참고용] " + JSON.stringify(context) + "\n\n[사용자 요청]\n" + input.text, noWrites: true });
+      // An already-resumed CLI may still have the old plan-mode refusal in its history.
+      const guidance = isPlanExecutionRequest(input.text)
+        ? "\n[실행 요청] 프로젝트 대화에는 해제할 계획 모드가 없습니다. 앞서 합의한 범위를 dispatch_threads로 작업 채팅에 전달하세요. 이미 접수한 작업은 중복 배정하지 마세요. 대상이 불분명하면 먼저 질문하세요.\n"
+        : "";
+      await driver.send({ ...input, text: "[현재 프로젝트의 채팅과 첨부 · 참고용] " + JSON.stringify(context) + guidance + "\n\n[사용자 요청]\n" + input.text, noWrites: true });
       return;
     }
     const prefix = this.handover(chat);

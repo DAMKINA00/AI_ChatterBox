@@ -63,6 +63,7 @@ export class ClaudeDriver implements AgentDriver {
   private stopping = false;
   private noWrites = false;
   private bridgeKey?: string;
+  private readonly coordinatorTools?: string[];
   private toolInputs = new Map<string, { name: string; input: any }>();
   private canSteer = false;
   private pendingSteers = new Set<string>();
@@ -76,6 +77,12 @@ export class ClaudeDriver implements AgentDriver {
     private host: DriverHost,
   ) {
     this.nativeId = opts.nativeId;
+    if (opts.bridgeOnly) {
+      // A coordinator delegates through the app, never through built-in tools.
+      if (!opts.readOnly || !env.strictMcp || env.tools?.length !== 0)
+        throw new Error("프로젝트 대화에는 전용 도구 설정이 필요합니다.");
+      this.coordinatorTools = (env.expectedTools?.() ?? []).filter(name => name.startsWith("mcp__chatterbox_bridge__"));
+    }
   }
 
   get running() {
@@ -137,7 +144,8 @@ export class ClaudeDriver implements AgentDriver {
       "--include-partial-messages",
       "--mcp-config", mcpFile,
       "--permission-prompt-tool", "mcp__chatterbox_approver__approve",
-      "--permission-mode", this.noWrites || this.opts.readOnly ? "plan" : "default",
+      // Claude's plan mode also blocks handing work to a separate chat.
+      "--permission-mode", !this.coordinatorTools && (this.noWrites || this.opts.readOnly) ? "plan" : "default",
       // Ask rules precede user allow rules. Keep every mutation behind the app's current policy.
       "--settings", JSON.stringify({ permissions: { ask: [...WRITE_TOOLS, ...SHELL_TOOLS] }, ...(this.env.disableHooks ? { disableAllHooks: true } : {}) }),
     ];
@@ -147,7 +155,8 @@ export class ClaudeDriver implements AgentDriver {
     if (this.opts.instructions) args.push("--append-system-prompt", this.opts.instructions);
     const disallowed = [...NATIVE_AGENT_TOOLS, ...(this.env.disallowedTools ?? []), ...(this.noWrites ? [...WRITE_TOOLS] : [])];
     if (disallowed.length) args.push("--disallowedTools", disallowed.join(","));
-    if (this.env.allowedTools?.length) args.push("--allowedTools", this.env.allowedTools.join(","));
+    const allowed = this.coordinatorTools ?? this.env.allowedTools;
+    if (allowed?.length) args.push("--allowedTools", allowed.join(","));
     if (this.env.tools) args.push("--tools", this.env.tools.join(","));
     if (this.env.strictMcp) args.push("--strict-mcp-config");
     if (this.env.extraArgs) args.push(...this.env.extraArgs);
@@ -311,6 +320,13 @@ export class ClaudeDriver implements AgentDriver {
   }
 
   private async onPermission(req: PermissionRequest): Promise<PermissionResult> {
+    // Claude can prompt even for an allowed MCP tool. The local bridge still checks
+    // the active instruction, project, target, attachments and duplicate dispatches.
+    if (this.coordinatorTools) {
+      if (this._running && !this.stopping && !this.closed && this.coordinatorTools.includes(req.tool_name))
+        return { behavior: "allow", updatedInput: req.input };
+      return { behavior: "deny", message: "프로젝트 대화에서는 채팅 조회·배정과 사용자 질문만 가능합니다." };
+    }
     const input: any = req.input ?? {};
     const command = SHELL_TOOLS.has(req.tool_name) && typeof input.command === "string" ? input.command : undefined;
     if ((this.noWrites || this.opts.readOnly) && (WRITE_TOOLS.has(req.tool_name) || (command && !isReadCommand(command))))

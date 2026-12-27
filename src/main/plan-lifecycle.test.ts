@@ -642,6 +642,33 @@ test("the project conversation is unique, isolated from drafts and directly answ
   } finally { f.close(); }
 });
 
+test("project confirmation dispatches once after a discussion and leaves direct commands blocked", async () => {
+  const f = fixture();
+  try {
+    const root = f.store.projectConversation(f.project.id);
+    await f.chats.send(root.id, "구현 방법을 정리해줘", []);
+    const driver = f.driverFor(root.id, "orch");
+    driver.finish(true, false, "확정 계획은 채팅 패널 구현입니다.");
+    await f.chats.send(root.id, "진행해", []);
+    assert.equal(driver.sendCalls.at(-1)?.noWrites, true);
+    assert.match(driver.sendCalls.at(-1)!.text, /dispatch_threads/);
+    const blocked = await f.chats.approvals.request(root.id, f.root, {
+      role: "orch", node: "orch", key: "PowerShell", title: "PowerShell", command: "echo test", detail: "test",
+    });
+    assert.equal(blocked.verdict, "deny");
+    const tasks = [{ title: "채팅 패널", message: "확정된 채팅 패널 구현" }];
+    for (let n = 0; n < 2; n++) {
+      const result = await f.engine.call(root.id, "orch", "dispatch_threads", { tasks });
+      assert.equal(result.isError, false, result.content[0].text);
+    }
+    const child = f.store.projectThreads(f.project.id).find(t => t.title === tasks[0].title)!;
+    assert.ok(child && !child.projectCoordinator && !child.planMode);
+    assert.equal(f.driverFor(child.id, "orch").sendCalls.length, 1);
+    assert.match(f.driverFor(child.id, "orch").sendCalls[0].text, /확정된 채팅 패널 구현/);
+    assert.equal(f.store.projectThreads(f.project.id).length, 2);
+  } finally { f.close(); }
+});
+
 test("project routing continues one thread and starts a separate one once, with targeted attachments", async () => {
   const f = fixture();
   try {

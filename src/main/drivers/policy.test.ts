@@ -51,6 +51,24 @@ function codex(readOnly = false, result: VerdictResult | Error = { verdict: "all
   return { driver, calls, replies, events, inputs, get approvals() { return approvals; } };
 }
 
+test("Codex coordinator keeps only the app-provided bridge when disabling inherited servers", async () => {
+  for (const configured of [true, false]) {
+    const { driver, calls } = codex(true);
+    const internal = driver as any;
+    internal.opts.bridgeOnly = true;
+    if (configured) internal.opts.codexConfig = { "mcp_servers.chatterbox_bridge.command": "app-bridge" };
+    const request = internal.server.request;
+    internal.server.request = async (method: string, params: any) => method === "config/read"
+      ? { config: { mcp_servers: { chatterbox_bridge: {}, unrelated: {} } } } : request(method, params);
+    await driver.send({ text: "진행해", attachments: [], noWrites: true });
+    const start = calls.find(c => c.method === "thread/start")!.params;
+    assert.equal(start.sandbox, "read-only");
+    assert.equal(start.config["features.shell_tool"], false);
+    assert.equal(start.config["mcp_servers.unrelated.enabled"], false);
+    assert.equal(start.config["mcp_servers.chatterbox_bridge.enabled"], configured);
+  }
+});
+
 test("Codex command and patch denials retain the app reason and deliver it to the same worker turn", async () => {
   for (const method of ["item/commandExecution/requestApproval", "item/fileChange/requestApproval"] as const) {
     const reason = "다른 작업이 같은 범위를 변경 중입니다.";
