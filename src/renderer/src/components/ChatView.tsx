@@ -594,7 +594,7 @@ function Timeline({ items, chatId, role, busy, awaitingUser, lastActiveAt, instr
       )}
       <div
         ref={ref}
-        className="min-h-0 flex-1 overflow-y-auto"
+        className="relative min-h-0 flex-1 overflow-y-auto overscroll-y-contain"
         data-testid="timeline"
         aria-busy={busy}
         onScroll={(e) => {

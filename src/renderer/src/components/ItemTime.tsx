@@ -18,7 +18,7 @@ export function ItemTime({ at }: { at: number }) {
 
 export function ConsultTime({ at, endedAt }: { at: number; endedAt?: number }) {
   return (
-    <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
+    <span className="relative inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
       <span className="sr-only">요청 시각</span><ItemTime at={at} />
       {endedAt !== undefined && <><span aria-hidden="true">–</span><span className="sr-only">종료 시각</span><ItemTime at={endedAt} /></>}
     </span>

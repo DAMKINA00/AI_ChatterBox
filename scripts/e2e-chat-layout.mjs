@@ -202,6 +202,43 @@ try {
     check(testId + " uses its own event times", JSON.stringify(times) === JSON.stringify(offsets.map(n => new Date(agentAt + n * 60000).toISOString())));
   }
   await page.screenshot({ path: join(base, "message-times.png") });
+  // Screen-reader labels on off-screen assignment cards must stay inside the scrolling history.
+  await app.evaluate(({ BrowserWindow }) => {
+    const contents = BrowserWindow.getAllWindows()[0].webContents;
+    let id = 100;
+    const send = event => contents.send("chat:event", { id: id++, chatId: 1, node: "orch", role: "orch", at: Date.now(), event });
+    for (let consultId = 10; consultId < 30; consultId++) {
+      send({ type: "consult_start", consultId, from: "orch", to: "w1", kind: "opinion", request: "사진 " + consultId + "번 확인" });
+      send({ type: "consult_end", consultId, status: "done", summary: "확인했습니다.", files: [] });
+    }
+  });
+  await page.getByText("사진 29번 확인", { exact: true }).waitFor();
+  const timeline = page.getByTestId("timeline");
+  for (const [width, height] of [[900, 620], [1516, 1132]]) {
+    await page.setViewportSize({ width, height });
+    const box = await timeline.boundingBox();
+    await page.mouse.move(box.x + 40, box.y + box.height / 2);
+    await timeline.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await page.mouse.wheel(0, -240);
+    await page.waitForFunction(() => {
+      const el = document.querySelector('[data-testid="timeline"]');
+      return el.scrollHeight - el.clientHeight - el.scrollTop > 80;
+    }, undefined, { timeout: 3000 });
+    await page.mouse.wheel(0, 1500);
+    await page.waitForFunction(() => {
+      const el = document.querySelector('[data-testid="timeline"]');
+      return el.scrollHeight - el.clientHeight - el.scrollTop < 2;
+    }, undefined, { timeout: 3000 });
+    await page.mouse.wheel(0, 600);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    const bounds = await page.evaluate(() => ({
+      scroll: window.scrollY, extra: document.scrollingElement.scrollHeight - innerHeight,
+      sidebar: document.querySelector('[data-testid="sidebar"]').getBoundingClientRect().top,
+      bottom: innerHeight - document.querySelector('[data-testid="composer"]').getBoundingClientRect().bottom,
+    }));
+    check("wheel at history end leaves sidebar and composer fixed at " + width, Object.values(bounds).every(v => Math.abs(v) < 1), JSON.stringify(bounds));
+    await page.screenshot({ path: join(base, "scroll-bottom-" + width + ".png") });
+  }
   await app.close();
   app = undefined;
   const reopened = await launch(data);
