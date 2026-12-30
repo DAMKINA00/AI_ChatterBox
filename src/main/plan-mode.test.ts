@@ -1171,7 +1171,8 @@ test("bridge deny rules: found in settings files and reported with missing tools
     assert.deepEqual(missing, ["mcp__chatterbox_bridge__ask_parallel"]);
     assert.deepEqual(missingBridgeTools(undefined, expected), [], "no tool list, no guess");
     const notice = bridgeDenyNotice(missing, rules)!;
-    assert.match(notice, /빠져 있습니다: ask_parallel[^]*permissions\.deny:\n- .*settings\.local\.json: ask_parallel, send_message/);
+    assert.match(notice, /ask_parallel[^]*permissions\.deny[^]*settings\.local\.json · ask_parallel/);
+    assert.doesNotMatch(notice, /send_message|토큰 절약/);
     assert.equal(bridgeDenyNotice([], rules), undefined, "rules alone never warn: only tools actually missing do");
     assert.equal(bridgeConnected([{ name: "chatterbox_bridge", status: "connected" }]), true);
     assert.equal(bridgeConnected([{ name: "chatterbox_bridge", status: "pending" }]), false, "not judged before the server connects");

@@ -630,11 +630,11 @@ try {
   );
   check(
     "consult history offers master navigation without approval decisions",
-    (await consultApproval.getByRole("button", { name: "마스터 대화에서 확인" }).count()) === 1 &&
+    (await consultApproval.getByRole("button", { name: "메인 대화에서 확인" }).count()) === 1 &&
       (await consultApproval.locator('[data-testid="approve-once"], [data-testid="approve-chat"], [data-testid="approve-deny"]').count()) === 0,
   );
-  await consultApproval.getByRole("button", { name: "마스터 대화에서 확인" }).click();
-  await page.waitForFunction(() => document.querySelector('[data-testid="chat-title"]')?.parentElement?.textContent?.includes("마스터 대화"));
+  await consultApproval.getByRole("button", { name: "메인 대화에서 확인" }).click();
+  await page.getByRole("textbox", { name: "메시지 입력" }).waitFor({ state: "visible" });
   const masterApproval = page.locator('[data-testid="approval"]').filter({ hasText: workerApprovalTitle });
   await masterApproval.waitFor({ state: "visible" });
   check(
@@ -665,13 +665,13 @@ try {
     "worker history keeps the original role visible and routes decisions to master",
     (await workerApproval.getAttribute("data-request-role")) === "w1" &&
       (await workerApproval.locator('[data-testid="approval-source"]').textContent())?.includes("클로드 1호") &&
-      (await workerApproval.getByRole("button", { name: "마스터 대화에서 확인" }).count()) === 1 &&
+      (await workerApproval.getByRole("button", { name: "메인 대화에서 확인" }).count()) === 1 &&
       (await workerApproval.locator('[data-testid="approve-once"], [data-testid="approve-chat"], [data-testid="approve-deny"]').count()) === 0,
   );
-  await workerApproval.getByRole("button", { name: "마스터 대화에서 확인" }).click();
-  await page.waitForFunction(() => document.querySelector('[data-testid="chat-title"]')?.parentElement?.textContent?.includes("마스터 대화"));
+  await workerApproval.getByRole("button", { name: "메인 대화에서 확인" }).click();
+  await page.getByRole("textbox", { name: "메시지 입력" }).waitFor({ state: "visible" });
   await page.locator('[data-testid="working-chat"][data-chat-id="1"]').click();
-  await page.waitForFunction(() => !document.querySelector('[data-testid="chat-title"]')?.parentElement?.textContent?.includes("마스터 대화"));
+  await page.getByRole("textbox", { name: "메시지 입력" }).waitFor({ state: "visible" });
   const unifiedWorkerApproval = page.locator('[data-testid="approval"]').filter({ hasText: workerApprovalTitle });
   await unifiedWorkerApproval.waitFor({ state: "visible" });
   check(
@@ -699,8 +699,8 @@ try {
       event: { type: "approval_resolved", id, decision: "once" },
     });
   }, workerApprovalId);
-  await sidebarChat.locator('[data-testid="tree-node"]').filter({ hasText: "마스터 대화" }).click();
-  await page.waitForFunction(() => document.querySelector('[data-testid="chat-title"]')?.parentElement?.textContent?.includes("마스터 대화"));
+  await sidebarChat.locator('[role="treeitem"]').click();
+  await page.getByRole("textbox", { name: "메시지 입력" }).waitFor({ state: "visible" });
   const resolvedMasterApproval = page.locator('[data-testid="approval"][data-state="done"]').filter({ hasText: workerApprovalTitle });
   await resolvedMasterApproval.waitFor({ state: "visible" });
   check(
@@ -815,17 +815,11 @@ try {
   const restartedChat = page.locator('[data-testid="chat-node"][data-chat-id="1"]');
   const restartedExpand = restartedChat.getByRole("button", { name: "펼치기", exact: true });
   if (await restartedExpand.count()) await restartedExpand.click();
-  await restartedChat.locator('[data-testid="tree-node"]').filter({ hasText: "마스터 대화" }).click();
-  await page.waitForFunction(() => document.querySelector('[data-testid="chat-title"]')?.parentElement?.textContent?.includes("마스터 대화"));
-  const replayedResultCopy = page.locator('[data-testid="agent-message"][data-origin="result"]');
-  check(
-    "after restart the master conversation keeps the original report and the automatic result copy",
-    (await page.locator('[data-testid="consult-summary"]').filter({ hasText: "접힌 카드에서도 읽을 수 있습니다" }).count()) === 1 &&
-      (await replayedResultCopy.count()) === 1 &&
-      (await replayedResultCopy.textContent())?.includes("자동 결과 사본"),
-  );
-  await page.locator('[data-testid="chat-node"][data-chat-id="1"] [role="treeitem"]').click();
-  await page.waitForFunction(() => !document.querySelector('[data-testid="chat-title"]')?.parentElement?.textContent?.includes("마스터 대화"));
+  check("no duplicate master row after restart", await restartedChat.locator('[data-node="orch"]').count() === 0);
+  await page.locator('[data-testid="consult-card"]').filter({ hasText: "클로드 1호" }).first().getByTestId("consult-summary-toggle").click();
+  check("replayed reports are visible once in the unified chat",
+    await page.locator('[data-testid="consult-summary"]').filter({ hasText: "접힌 카드에서도 읽을 수 있습니다" }).count() === 1 &&
+    await page.locator('[data-testid="agent-message"][data-origin="result"]').count() === 0);
   const restartedProject = (await page.evaluate(() => window.chatterbox.listProjects())).find((p) => p.id === 1);
   check("edited worker profiles survive app restart", Object.entries(savedProfile).every(([key, value]) => restartedProject?.settings[key] === value));
   const restartedUsage = page.locator('[data-testid="agent-usage-w1"]');

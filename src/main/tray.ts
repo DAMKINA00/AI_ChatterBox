@@ -72,7 +72,7 @@ export class AppTray {
     if ((notice === "error" && !away) || !Notification.isSupported()) return;
     const body = {
       approval: "마스터가 작업 승인 또는 답변을 기다립니다.",
-      reminder: "1분 동안 확인되지 않은 요청이 있습니다. 마스터 대화에서 확인해 주세요.",
+      reminder: "1분 동안 확인되지 않은 요청이 있습니다. 메인 대화에서 확인해 주세요.",
       done: "마스터가 전체 작업과 최종 취합을 완료했습니다.",
       error: "작업 중 오류가 났습니다.",
     }[notice];

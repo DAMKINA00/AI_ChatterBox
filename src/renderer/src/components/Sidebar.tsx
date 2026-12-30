@@ -31,7 +31,7 @@ import {
   Workflow,
   X,
 } from "lucide-react";
-import { CONSULT_KIND_LABEL, MASTER_LABEL, roleName, roleTone, type Chat, type ChatDeleteTarget, type ChatStatus, type Consult, type NodeId, type Project } from "../../../shared/types";
+import { CONSULT_KIND_LABEL, roleName, roleTone, type Chat, type ChatDeleteTarget, type ChatStatus, type Consult, type NodeId, type Project } from "../../../shared/types";
 import { api, cn, errorMessage, timeAgo } from "../lib/utils";
 import { useStore } from "../store";
 import { ProjectDialog } from "./ProjectDialog";
@@ -392,7 +392,7 @@ function ProjectNode({
   const coordinator = chats.find(c => c.projectCoordinator);
   const threads = chats.filter(c => !c.projectCoordinator);
   const shown = query
-    ? threads.filter((c) => c.title.toLowerCase().includes(query) || hits.has(c.id) || project.name.toLowerCase().includes(query))
+    ? threads.filter((c) => ("#" + c.id) === query || c.title.toLowerCase().includes(query) || hits.has(c.id) || project.name.toLowerCase().includes(query))
     : threads;
   const showCoordinator = !query || (coordinator && (coordinator.title.includes(query) || hits.has(coordinator.id)));
   if (query && shown.length === 0 && !showCoordinator) return null;
@@ -647,7 +647,7 @@ function ChatNode({
           </button>
           <StatusIcon status={chat.status} unread={chat.unread} chatId={chat.id} />
           <span className={cn("min-w-0 flex-1 truncate", chat.unread && "font-semibold")}>{chat.title}</span>
-          <span className="shrink-0 rounded border px-1 text-[9.5px] text-muted-foreground">전체 대화</span>
+          <span className="shrink-0 rounded border px-1 text-[9.5px] text-muted-foreground" data-testid="chat-number">#{chat.id}</span>
           <span className="relative shrink-0">
             {mobile ? (
               <span className="flex items-center gap-0.5">
@@ -670,7 +670,6 @@ function ChatNode({
       {forkAnchor && <ForkDialog chatId={chat.id} eventId={forkAnchor.id} preview={forkAnchor.preview} onClose={() => setForkAnchor(undefined)} />}
       {expanded && (
         <div className="ml-4 border-l py-0.5 pl-1.5">
-          <NodeRow chatId={chat.id} node="orch" label={`${MASTER_LABEL} 대화`} icon={chat.status === "working" ? <WorkingIndicator chatId={chat.id} className="size-3" /> : null} />
           {agents?.map((a) => (
             <NodeRow
               key={a.id}

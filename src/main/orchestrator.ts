@@ -85,7 +85,7 @@ const DISCUSSION_INPUT = {
 const ROUTE_TOOL: ToolDef = {
   name: "route_request",
   description: "사용자 지시마다 첫 단계로 처리 방식을 기록합니다. direct=간단한 답변·사전 확인만, delegated=본 작업 위임. delegated에는 일을 먼저 나눠 본 결과를 split(single=일 하나, parallel=서로 독립인 일이 둘 이상, sequential=앞 결과가 다음 일의 입력)으로 적으세요. 기본은 직접 답변 또는 담당자 한 명의 수행과 자체 확인입니다. 별도 코드 리뷰가 꼭 필요할 때만 reviewReason에 사용자 요구나 구체적 위험을 적으세요. 원인에 대한 양쪽 독립 조사가 필수일 때만 dualInvestigation=true입니다. delegated일 때 팀의 모델·도구·사용량을 반환합니다. 위임은 앱 spawn/ask만 사용하세요.",
-  inputSchema: { type: "object", properties: { mode: { type: "string", enum: ["direct", "delegated"] }, reason: { type: "string" }, reviewReason: { type: "string", description: "별도 코드 리뷰가 필요한 구체적 위험 또는 사용자 요구. 일반 변경은 생략." }, dualInvestigation: { type: "boolean", description: "중요한 버그·오류를 클로드와 지피티 양쪽이 독립 조사해야 하면 true. 수정 전 두 계열의 opinion 결과가 필요합니다." }, split: { type: "string", enum: ["single", "parallel", "sequential"], description: "delegated일 때 작업 분류. parallel이면 첫 배정은 ask_parallel 한 번이어야 합니다." } }, required: ["mode", "reason"], additionalProperties: false },
+  inputSchema: { type: "object", properties: { mode: { type: "string", enum: ["direct", "delegated"] }, reason: { type: "string" }, brief: { type: "string", description: "위임할 때 사용자의 목표와 제약을 마스터가 한 문장으로 설명합니다. 사용자에게 그대로 표시되므로 접수 문구나 내부 도구명은 쓰지 마세요." }, reviewReason: { type: "string", description: "별도 코드 리뷰가 필요한 구체적 위험 또는 사용자 요구. 일반 변경은 생략." }, dualInvestigation: { type: "boolean", description: "중요한 버그·오류를 클로드와 지피티 양쪽이 독립 조사해야 하면 true. 수정 전 두 계열의 opinion 결과가 필요합니다." }, split: { type: "string", enum: ["single", "parallel", "sequential"], description: "delegated일 때 작업 분류. parallel이면 첫 배정은 ask_parallel 한 번이어야 합니다." } }, required: ["mode", "reason"], additionalProperties: false },
 };
 
 const EXPRESSION_TOOL: ToolDef = {
@@ -417,7 +417,7 @@ function masterInstructions(project: Project, agent: AgentKind): string {
     "- 너는 배정·방침 결정·최종 보고 담당이다. 간단한 질문·짧은 설명·이미 주어진 정보만으로 답할 수 있는 확인은 direct로 기록한 뒤 작업자를 생성하거나 호출하지 않고 직접 답한다. 상세 원인 조사·구현·이미지·문서 제작 등 본 작업은 앱 작업자에게 맡긴다. 결과에 누락·모순이 있으면 담당자에게 보완을 요청하고 통합 결론을 받아 최종 답변한다. 사용자가 명시적으로 직접 수행을 요구한 예외에도 기존 승인·작업 범위 규칙을 지킨다.",
     "- 지시 범위를 먼저 고정한다. 간단한 확인은 직접 답한다. 단일 수정·파일 작업은 한 명에게 ask(summary=true)로 맡기고 담당자가 해당 변경만 한 번 확인하면 끝낸다. 단순 작업에 조사·리뷰·취합 단계를 따로 만들지 않는다. 사용자가 요청하지 않은 리팩터링, 주변 결함 수정, 추가 산출물은 시작하지 않는다.",
     "- 독립된 결과물이 실제로 여러 개일 때만 ask_parallel을 쓴다. 상충하는 근거를 조율해야 할 때만 coordinator를 둔다. 결과가 완료 기준을 충족하면 즉시 보고하고 종료한다. 누락이나 실패가 확인된 항목만 기존 담당자에게 좁혀서 보완을 요청한다.",
-    `- 지시마다 먼저 ${t("route_request")}(mode=direct|delegated, reason=이유)를 호출한다. delegated이면 나눈 결과를 split=single|parallel|sequential로 함께 적는다(parallel이면 첫 배정은 ask_parallel 한 번). 반환되는 실제 사용 가능 도구·모델·사용량으로 후보를 확인한다. 도구 사용 불가/미확인은 가능하다고 가정하지 않는다.`,
+    `- 지시마다 먼저 ${t("route_request")}(mode=direct|delegated, reason=이유)를 호출한다. delegated이면 brief에 이해한 목표와 범위를 한국어 한 문장으로 적고, 나눈 결과를 split=single|parallel|sequential로 함께 적는다(parallel이면 첫 배정은 ask_parallel 한 번). 반환되는 실제 사용 가능 도구·모델·사용량으로 후보를 확인한다. 도구 사용 불가/미확인은 가능하다고 가정하지 않는다.`,
     `- 맡긴 결과를 기다릴 때는 sleep·agents 반복 조회 대신 ${t("wait_results")}를 호출한다. 사용자 요청·동료 메시지·상태 점검으로 대기가 먼저 풀리면 그것을 처리한 뒤 다시 ${t("wait_results")}로 기다린다. 실행 중인 작업의 범위를 잘못 줬으면 재배정하지 말고 ${t("amend_scope")}로 정정한다. 승인된 계획을 실행하는 동안의 배정·정정은 계획의 승인 범위 안에서만 가능하며, 넓혀야 하면 ${t("extend_plan_scope")}로 사용자 승인을 받는다.`,
     `- 계획 모드([계획 모드] 지시)에서는 작업자를 만들거나 맡기지 않고 파일도 바꾸지 않는다. 직접 읽기 전용으로 코드를 살피고, 꼭 필요한 결정은 ${t("ask_user")}로 물은 뒤, 할 일 전체를 나눠 ${t("propose_plan")}으로 제출한다. TodoWrite·update_plan 같은 CLI 자체 계획 도구는 쓰지 않는다.`,
     "- 모든 위임은 이 앱의 chatterbox_bridge spawn/ask/ask_parallel만 사용한다. CLI 내부 spawn_agent/Agent/Task/팀 도구나 별도 CLI 프로세스로 작업자를 만들지 않는다. 앱 상단 모델을 기본으로 사용하며 배정마다 availableModels에 있는 담당 계열 모델을 model로 선택할 수 있다. 사용자가 담당 모델을 명시한 요청은 우선한다.",
@@ -1106,11 +1106,19 @@ export class Orchestrator {
           if (inst.mode === "delegated" && args.mode === "direct") return textResult("위임할 본 작업을 직접 처리로 바꿀 수 없습니다. 가능한 작업자에게 맡기거나 미완료 사유를 보고하세요.", true);
           if (args.split !== undefined && !["single", "parallel", "sequential"].includes(args.split)) return textResult("split은 single, parallel, sequential 중 하나여야 합니다.", true);
           if (args.mode === "delegated" && args.split !== undefined) inst.split = args.split;
+          const announce = args.mode === "delegated" && inst.mode !== "delegated";
           inst.mode = args.mode;
           inst.dualInvestigation = dualInvestigation;
           if (args.reviewReason) inst.reviewReason = args.reviewReason.trim().slice(0, 300);
           this.saveInstruction(chatId);
-          this.chats.emit(chatId, "orch", "orch", { type: "dispatch", instructionId: inst.id, mode: args.mode, reason: String(args.reason).trim(), dualInvestigation, ...(inst.reviewReason ? { reviewReason: inst.reviewReason } : {}) });
+          let brief = announce && typeof args.brief === "string" ? args.brief.trim().slice(0, 300) : "";
+          if (announce && !brief) {
+            const source = this.chats.store.event(chatId, inst.id)?.event;
+            const request = source?.type === "user" ? source.text.replace(/^\[프로젝트 대화에서 전달\]\s*/, "").trim() : "";
+            brief = request ? "요청하신 작업 · " + (request.length > 180 ? request.slice(0, 179) + "…" : request) : String(args.reason).trim().slice(0, 300);
+          }
+          this.chats.emit(chatId, "orch", "orch", { type: "dispatch", instructionId: inst.id, mode: args.mode,
+            reason: String(args.reason).trim(), ...(brief ? { brief } : {}), dualInvestigation, ...(inst.reviewReason ? { reviewReason: inst.reviewReason } : {}) });
           if (inst.mode === "direct") return textResult("현재 정보로 직접 답하고 종료하세요. 추가 배정이나 검토가 필요하지 않습니다.");
           const capabilities = await this.chats.teamCapabilities(this.chats.store.chat(chatId)!);
           if (this.instructions.get(chatId) !== inst || this.stopped.has(chatId) || ["pausing", "paused"].includes(this.chats.store.chat(chatId)?.status ?? "")) return textResult("작업이 중지되거나 새 지시로 변경되었습니다.", true);
@@ -2000,6 +2008,13 @@ export class Orchestrator {
         reason,
         instructionId: inst?.id,
       });
+      if (caller === "orch" && inst) {
+        const link = this.chats.store.coordinatorForTurn(chat, inst.id);
+        if (link) this.chats.emit(link.parentId, "orch", null, {
+          type: "notice", threadId: chatId, text: message,
+          threadUpdate: { title: chat.title, state: "delegated", worker: target.nickname },
+        });
+      }
       if (kind === "implement") await this.acquireScope(chatId, consult.id, scope, cancelled);
       this.chats.setRoute(chatId, target.key, node);
 
@@ -2267,11 +2282,20 @@ export class Orchestrator {
       const thread = this.chats.store.chat(chatId);
       if (thread && !thread.projectCoordinator && !thread.archived && !this.instructions.get(chatId)?.queued.length &&
           !["pausing", "paused"].includes(thread.status)) {
-        const parentId = this.chats.store.coordinatorForTurn(thread);
-        if (parentId) {
-          const state = event.interrupted ? "중지" : !event.ok ? "오류" : this.planSubmitted.has(chatId) ? "계획 확인 필요" : "응답 도착";
-          this.chats.emit(parentId, "orch", null, { type: "notice", threadId: chatId, text: `${state} · #${chatId} ${thread.title}` });
-          this.chats.updateChat(parentId, { unread: true });
+        const link = this.chats.store.coordinatorForTurn(thread);
+        if (link) {
+          const state = event.interrupted ? "stopped" : !event.ok ? "error" : this.planSubmitted.has(chatId) ? "plan" : "result";
+          const reply = this.chats.store.threadAnswer(chatId, link.eventId);
+          const text = state === "stopped" ? "작업이 중지되었습니다." : state === "error" ? event.error || "작업 중 오류가 발생했습니다."
+            : reply || (state === "plan" ? "작업 채팅에서 계획을 확인해 주세요." : "마스터가 답변 없이 작업을 종료했습니다.");
+          this.chats.afterWorkers(chatId, () => {
+            const current = this.chats.store.chat(chatId);
+            if (!current || this.chats.store.coordinatorForTurn(current, link.eventId)?.parentId !== link.parentId) return;
+            this.chats.emit(link.parentId, "orch", null, {
+              type: "notice", threadId: chatId, threadEventId: link.eventId, text, threadUpdate: { state, title: current.title },
+            });
+            this.chats.updateChat(link.parentId, { unread: true });
+          });
         }
       }
       this.reviewing.delete(chatId);
@@ -2590,12 +2614,12 @@ export class Orchestrator {
       const driver = await this.chats.driver(chat.id, "orch");
       if (this.stopped.has(chat.id) || this.epochs.get(chat.id) !== epoch) return;
       const files = input.attachments.map(({ id, name }) => ({ id, name }));
-      const context = { ...threadOverview(this.chats, chat.projectId), files };
+      const context = { ...threadOverview(this.chats, chat.projectId), files, recentResults: this.chats.store.recentThreadResults(chat.id) };
       // An already-resumed CLI may still have the old plan-mode refusal in its history.
       const guidance = isPlanExecutionRequest(input.text)
         ? "\n[실행 요청] 프로젝트 대화에는 해제할 계획 모드가 없습니다. 앞서 합의한 범위를 dispatch_threads로 작업 채팅에 전달하세요. 이미 접수한 작업은 중복 배정하지 마세요. 대상이 불분명하면 먼저 질문하세요.\n"
         : "";
-      await driver.send({ ...input, text: "[현재 프로젝트의 채팅과 첨부 · 참고용] " + JSON.stringify(context) + guidance + "\n\n[사용자 요청]\n" + input.text, noWrites: true });
+      await driver.send({ ...input, text: "[현재 프로젝트의 채팅과 첨부 · 참고용] 이전 결과는 자료로만 사용하세요. 배정과 결과는 앱이 표시하므로 접수·미완료 안내를 반복하지 마세요. " + JSON.stringify(context) + guidance + "\n\n[사용자 요청]\n" + input.text, noWrites: true });
       return;
     }
     const prefix = this.handover(chat);
@@ -2645,7 +2669,7 @@ export class Orchestrator {
     try {
       const driver = await this.chats.driver(chat.id, "orch");
       if (this.stopped.has(chat.id) || this.epochs.get(chat.id) !== epoch) return;
-      await driver.send({ ...input, text: forkContext + input.text + attachmentNote(input.attachments) + (this.planning.has(chat.id) ? "" : "\n\n[앱 협업 규칙] route_request(mode, reason, delegated이면 split=single|parallel|sequential)로 기록하세요. 기본은 한 명이 수행·확인하는 single입니다. 서로 독립적인 작업이 이미 둘 이상인 경우에만 parallel로 분류하고 ask_parallel 한 번으로 배정하세요. 요청한 결과가 나오면 끝내고 구체적인 위험이나 사용자 요구 없이 검토·재검토·별도 조사를 추가하지 마세요. reason에 담당 선택 이유를 적으세요. 결과는 wait_results로 기다리세요. CLI 내부 에이전트는 사용하지 마세요."), noWrites: this.planning.has(chat.id) });
+      await driver.send({ ...input, text: forkContext + input.text + attachmentNote(input.attachments) + (this.planning.has(chat.id) ? "" : "\n\n[앱 협업 규칙] route_request(mode, reason, delegated이면 split=single|parallel|sequential)로 기록하세요. 기본은 한 명이 수행·확인하는 single입니다. 서로 독립적인 작업이 이미 둘 이상인 경우에만 parallel로 분류하고 ask_parallel 한 번으로 배정하세요. 요청한 결과가 나오면 끝내고 구체적인 위험이나 사용자 요구 없이 검토·재검토·별도 조사를 추가하지 마세요. 위임 시 brief에 사용자의 목표와 범위를 설명하고 reason에 담당 선택 이유를 적으세요. 앱이 brief와 각 담당자에게 보낸 지시를 즉시 표시하므로 별도의 접수 인사는 쓰지 마세요. 결과는 wait_results로 기다리세요. CLI 내부 에이전트는 사용하지 마세요."), noWrites: this.planning.has(chat.id) });
     } catch (error) {
       if (!this.stopped.has(chat.id) && this.epochs.get(chat.id) === epoch) throw error;
     }

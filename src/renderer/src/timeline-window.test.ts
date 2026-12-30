@@ -7,7 +7,7 @@ const message = (key: string): Item => ({ kind: "message", key, role: "orch", no
 
 test("history window keeps active work and unanswered requests without duplicating the tail", () => {
   const pending: Item = { kind: "approval", key: "approval", request: { id: "a", role: "orch", title: "confirm", detail: "detail", risk: "low" } };
-  const ask: Item = { kind: "ask", key: "ask", id: "q", question: "question", options: [] };
+  const ask: Item = { kind: "ask", at: 1, key: "ask", id: "q", question: "question", options: [] };
   const running: Item = { ...message("stream"), streaming: true } as Item;
   const tool: Item = { kind: "tool", key: "tool", role: "orch", id: "t", name: "Read", input: "" };
   const items = [message("old"), pending, ask, running, tool, message("recent")];

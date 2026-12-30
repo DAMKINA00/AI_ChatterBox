@@ -6,7 +6,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { AgentEvent, NodeId, Role, TimelineEvent } from "../../shared/types";
 import { consultReason, roomProvenance, systemBrief } from "../../shared/room-message";
-import { buildItems, createTimelineBuilder, type Item } from "./timeline";
+import { buildItems, createTimelineBuilder, projectTimeline, type Item } from "./timeline";
 import { seenReplies, unseenReplies } from "./lib/new-responses";
 
 let nextId = 1;
@@ -44,11 +44,13 @@ function history(): TimelineEvent[] {
 
 const kinds = (items: Item[]) => items.map((i) => (i.kind === "message" ? `message:${i.role}${i.origin ? `:${i.origin}` : ""}` : i.kind === "notice" ? `notice${i.origin ? `:${i.origin}` : ""}` : i.kind));
 
-test("main view: real group lines, consult cards, questions and approvals stay; result copies, 1:1 and tool logs leave", () => {
+test("unified view includes master tools and direct messages without duplicate worker reports", () => {
   const main = buildItems(history(), undefined, false);
-  assert.deepEqual(kinds(main), ["user", "message:orch", "consult", "consult", "message:w1", "notice:system", "ask", "approval"]);
+  assert.deepEqual(kinds(main), ["user", "message:orch", "tool", "consult", "consult", "message:w1", "peer", "peer", "notice:system", "ask", "approval"]);
   const text = JSON.stringify(main.filter((i) => i.kind !== "consult"));
-  assert.doesNotMatch(text, /검증 로그|1:1 상세 보고|현재 진행 상황/);
+  assert.doesNotMatch(text, /검증 로그/);
+  assert.match(text, /1:1 상세 보고/);
+  assert.match(text, /현재 진행 상황/);
   const system = main.find((i) => i.kind === "notice")!;
   assert.equal(system.kind === "notice" && system.text, "앱 상태 점검 · 클로드 1호의 활동이 6분간 없습니다. 실패로 단정하지 않습니다.");
   assert.equal(system.kind === "notice" && system.detail, CHECK, "the full original stays expandable");
@@ -56,6 +58,34 @@ test("main view: real group lines, consult cards, questions and approvals stay; 
   assert.equal(failed.kind === "consult" && failed.status, "error", "a failure keeps its state on the card");
   const card = main.find((i) => i.kind === "consult" && i.consultId === 1)!;
   assert.deepEqual(card.kind === "consult" && card.children.map((c) => c.kind), ["message"], "the check_agent prompt is not in the main card either");
+});
+
+test("project assignment removes the stock disclaimer only from the dispatch response", () => {
+  const receipt = "접수만 된 상태이고, 아직 완료는 아닙니다.";
+  const items = buildItems([
+    ev("orch", null, { type: "notice", threadId: 134, threadUpdate: { title: "표", state: "assigned" }, text: "표 정리" }),
+    ev("orch", "orch", { type: "text", text: "#134에 맡겼습니다. " + receipt }),
+    ev("orch", null, { type: "user", text: "접수 상태인가요?", attachments: [] }),
+    ev("orch", "orch", { type: "text", text: receipt }),
+  ], undefined, false);
+  const visible = projectTimeline(items);
+  assert.deepEqual(visible.filter(i => i.kind === "message").map(i => i.text), ["#134에 맡겼습니다.", receipt]);
+  assert.ok(items[1].kind === "message" && items[1].text.includes(receipt));
+});
+
+test("the master brief, worker instruction and linked result render outside the work disclosure", async () => {
+  Object.assign(globalThis, { React, window: { chatterbox: {} }, localStorage: { getItem: () => null } });
+  const { ItemList, MainTimeline } = await import("./components/Items");
+  const events = [
+    ev("orch", "orch", { type: "dispatch", instructionId: 1, mode: "delegated", reason: "구현", brief: "표 잘림을 확인하겠습니다." }),
+    ev("orch", "orch", { type: "consult_start", consultId: 3, kind: "implement", from: "orch", to: "w1", request: "표 너비 조정", attachments: [] }),
+    ev("orch", null, { type: "notice", threadId: 134, threadUpdate: { title: "표", state: "result" }, text: "**표 수정 완료**" }),
+  ];
+  const html = renderToStaticMarkup(createElement(MainTimeline.Provider, { value: true },
+    createElement(ItemList, { items: buildItems(events, undefined, false), chatId: 1, paginate: false, conversation: true })));
+  assert.match(html, /master-brief[^]*표 잘림을 확인하겠습니다/);
+  assert.match(html, /consult-request-brief[^]*표 너비 조정/);
+  assert.match(html, /thread-update[^]*#134[^]*표 수정 완료/);
 });
 
 test("master and worker views keep every original, marking the app's copy and notice", () => {
@@ -88,14 +118,14 @@ test("legacy wrappers are recognized only when the consult facts match; people t
   assert.equal(roomProvenance({ type: "room_message", from: "w1", text: "그냥 대화" }).kind, "chat");
 });
 
-test("a hidden top-level tool call still closes the master's open stream", () => {
+test("a top-level tool call still closes the master's open stream", () => {
   const events = [
     ev("orch", "orch", { type: "text_delta", text: "앞 문장" }),
     ev("orch", "orch", { type: "tool_call", id: "t", name: "Bash", input: "{}" }),
     ev("orch", "orch", { type: "text_delta", text: "뒷 문장" }),
   ];
   const main = buildItems(events, undefined, true);
-  assert.deepEqual(main.map((i) => i.kind === "message" && [i.text, i.streaming]), [["앞 문장", false], ["뒷 문장", true]]);
+  assert.deepEqual(main.filter(i => i.kind === "message").map(i => [i.text, i.streaming]), [["앞 문장", false], ["뒷 문장", true]]);
 });
 
 test("incremental main fold matches the full fold, including legacy recognition across checkpoints", () => {

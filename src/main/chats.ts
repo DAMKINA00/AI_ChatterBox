@@ -1112,6 +1112,11 @@ export class ChatManager {
     if (patch.approvalModeOverride !== undefined || patch.orchestratorModelOverride !== undefined || patch.orchestratorEffortOverride !== undefined)
       this.approvals.invalidate(chatId);
     this.sink.chat(chat);
+    if (patch.status && this.pendingReports.has(chatId) && !this.isBusy(chatId)) {
+      const report = this.pendingReports.get(chatId)!;
+      this.pendingReports.delete(chatId);
+      if (["done", "error", "idle"].includes(patch.status)) report();
+    }
     return chat;
   }
 
@@ -1455,13 +1460,14 @@ export class ChatManager {
   private readonly submissions = new Map<number, Promise<number | null>>();
 
   /** The UI waits for durable acceptance, while delivery to the driver continues in the core. */
-  submit(chatId: number, text: string, attachmentIds: number[], delivery?: "now" | "next", clientMessageId?: string) {
+  submit(chatId: number, text: string, attachmentIds: number[], delivery?: "now" | "next", clientMessageId?: string, onAccepted?: (id: number) => void) {
     const epoch = this.stoppedFollowupEpoch.get(chatId);
     const accept = () => new Promise<number | null>((resolve, reject) => {
       if (epoch !== this.stoppedFollowupEpoch.get(chatId)) return reject(new Error("중지 전에 대기하던 지시를 취소했습니다."));
       let accepted = false;
       const token = typeof clientMessageId === "string" && /^[a-zA-Z0-9-]{1,80}$/.test(clientMessageId) ? clientMessageId : undefined;
       void this.send(chatId, text, attachmentIds, delivery, token, id => {
+        onAccepted?.(id);
         accepted = true;
         resolve(id);
       }).then(() => { resolve(null); }, error => {
@@ -1561,7 +1567,14 @@ export class ChatManager {
     } finally { this.startingTurns.delete(chatId); }
   }
 
-  /** The orchestrator's turn finished: the instruction is done. */
+  /** A child may still have an active worker after its master finishes. */
+  private pendingReports = new Map<number, () => void>();
+
+  afterWorkers(chatId: number, publish: () => void) {
+    if (this.isBusy(chatId)) this.pendingReports.set(chatId, publish);
+    else publish();
+  }
+
   /** Final status to apply once still-running workers finish (orchestrator ended first). */
   private pendingFinal = new Map<number, "done" | "error" | "idle">();
 
@@ -1601,6 +1614,7 @@ export class ChatManager {
   }
 
   cancelFollowups(chatId: number) {
+    this.pendingReports.delete(chatId);
     this.submissions.delete(chatId);
     this.pendingFinal.delete(chatId);
     this.stoppedFollowupEpoch.set(chatId, (this.stoppedFollowupEpoch.get(chatId) ?? 0) + 1);
@@ -1633,6 +1647,7 @@ export class ChatManager {
   async deleteChat(chatId: number, beforeDelete?: () => void) {
     await this.resetDrivers(chatId);
     beforeDelete?.();
+    this.pendingReports.delete(chatId);
     this.store.deleteChat(chatId);
   }
 
@@ -1641,6 +1656,7 @@ export class ChatManager {
     clearTimeout(this.startupRetryTimer);
     const all = [...this.live.values()].flatMap((s) => Object.values(s));
     this.live.clear();
+    this.pendingReports.clear();
     await Promise.all(all.map((l) => l?.driver.dispose().catch(() => undefined)));
     await Promise.all([...this.codexServers.keys()].map(id => this.closeCodexServer(id).catch(() => undefined)));
     this.codexServers.clear();

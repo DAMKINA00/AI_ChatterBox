@@ -232,7 +232,6 @@ body[data-scroll-locked] {
 .chat-meta, .chat-actions { display: flex; gap: 5px; align-items: center; }
 .chat-meta { min-height: 24px; font-size: 11px; color: var(--muted-foreground); }
 .chat-actions { opacity: 0; transition: opacity 120ms; }
-.chat-actions time { padding-top: 0; }
 :is(.chat-answer, .chat-user):is(:hover, :focus-within) .chat-actions,
 .chat-conversation > :last-child .chat-answer .chat-actions { opacity: 1; }
 @media (hover: none) { .chat-actions { opacity: 1; } }

@@ -8,7 +8,8 @@ import {
 } from "lucide-react";
 import { REMOTE_EVENTS, REMOTE_LIMITS, type RemoteChatResponse, type RemoteSearchResponse } from "../../../shared/remote-web";
 import { CONSULT_KIND_LABEL, roleName, type AttachmentRef, type Chat, type ChatAgent, type ChatStatus, type Consult, type ConsultStatus, type RunStatsRows, type TimelineEvent } from "../../../shared/types";
-import { buildItems, markClipped, planOf, type Item } from "../timeline";
+import { ItemTime, ConsultTime } from "../components/ItemTime";
+import { buildItems, markClipped, planOf, projectTimeline, type Item } from "../timeline";
 import { forkEventId } from "../lib/fork";
 import { consultCardReview, consultCardStatus } from "../lib/review-summary";
 import { needsAttention } from "../timeline-window";
@@ -210,6 +211,7 @@ function ChatList({ chats, projects, selected, onSelect, onNewChat, onError }: {
                   className={cn("flex w-full items-center gap-2 rounded-md px-2 py-2.5 text-left text-[13.5px] hover:bg-accent", c.id === selected && "bg-accent", c.archived && "opacity-60")}>
                   {c.unread ? <span className="size-2 shrink-0 rounded-full bg-primary" role="img" aria-label="읽지 않음" /> : <span className="size-2 shrink-0" />}
                   <span className={cn("min-w-0 flex-1 truncate", c.unread && "font-semibold")}>{c.title}</span>
+                  {!c.projectCoordinator && <span className="text-xs tabular-nums text-muted-foreground">#{c.id}</span>}
                   <StatusBadge status={c.status} />
                 </button>
               ))}
@@ -231,7 +233,10 @@ function StatusBadge({ status }: { status: ChatStatus }) {
 function ChatPane({ chat, detail, onOlder, sourceExists, onOpenChat, onBack, onSettings, onError }: { chat: Chat; detail?: Detail; onOlder: (page: EventPage) => void; sourceExists: boolean; onOpenChat: (id: number) => void; onBack: () => void; onSettings: () => void; onError: (e: unknown) => void }) {
   const [statsOpen, setStatsOpen] = useState(false);
   const live = chat.status === "working" || chat.status === "approval";
-  const items = useMemo(() => (detail ? markClipped(buildItems(detail.events, undefined, live), detail.events) : []), [detail, live]);
+  const items = useMemo(() => {
+    const timeline = detail ? markClipped(buildItems(detail.events, undefined, live), detail.events) : [];
+    return chat.projectCoordinator ? projectTimeline(timeline) : timeline;
+  }, [detail, live, chat.projectCoordinator]);
   // Pinned state (plan, worker state) covers the whole history: loaded pages plus the older context.
   const all = useMemo(() => detailStateEvents(detail), [detail]);
   const plan = useMemo(() => (detail ? planOf(all) : null), [detail, all]);
@@ -295,7 +300,7 @@ function ChatPane({ chat, detail, onOlder, sourceExists, onOpenChat, onBack, onS
         {!detail ? <div className="flex justify-center p-6 text-muted-foreground"><LoaderCircle className="size-5 animate-spin" /></div>
           : <div className="mx-auto grid max-w-3xl gap-3">
             {detail.hasMore && <Btn variant="ghost" className="justify-self-center" disabled={loadingOlder} onClick={() => void loadOlder()}>{loadingOlder ? <LoaderCircle className="animate-spin" /> : null} 이전 기록 불러오기</Btn>}
-            {items.map(item => <ItemView key={item.key} item={item} chat={chat} agents={agents} consults={detail?.consults ?? []} live={live} onError={onError} onForked={c => onOpenChat(c.id)} />)}</div>}
+            {items.map(item => <ItemView key={item.key} item={item} chat={chat} onOpenChat={onOpenChat} agents={agents} consults={detail?.consults ?? []} live={live} onError={onError} onForked={c => onOpenChat(c.id)} />)}</div>}
       </div>
       {working.length > 0 && <div className="mx-auto flex w-full max-w-3xl shrink-0 gap-2 overflow-x-auto px-3 py-1" aria-label="작업 중인 에이전트" data-testid="running-workers">
         {working.map(agent => <button type="button" key={agent.id} data-role={agent.key} data-testid="running-worker"
@@ -414,7 +419,7 @@ function TeamPanel({ chat, consults, events, items, plan, pending, version, onPl
   );
 }
 
-type ItemProps = { item: Item; chat: Chat; agents: ChatAgent[]; consults: Consult[]; live: boolean; onError: (e: unknown) => void; onForked: (chat: Chat) => void; nested?: boolean };
+type ItemProps = { item: Item; onOpenChat?: (id: number) => void; chat: Chat; agents: ChatAgent[]; consults: Consult[]; live: boolean; onError: (e: unknown) => void; onForked: (chat: Chat) => void; nested?: boolean };
 
 /** Items a history page shortened say so and can show their original text. */
 function ItemView(props: ItemProps) {
@@ -446,7 +451,7 @@ function ClippedOriginal({ chatId, ids, onError }: { chatId: number; ids: number
   );
 }
 
-function ItemBody({ item, chat, agents, consults, live, onError, onForked, nested = false }: ItemProps) {
+function ItemBody({ item, chat, agents, consults, live, onError, onForked, onOpenChat, nested = false }: ItemProps) {
   const forkId = nested ? undefined : forkEventId(item);
   switch (item.kind) {
     case "user":
@@ -457,13 +462,17 @@ function ItemBody({ item, chat, agents, consults, live, onError, onForked, neste
             {item.text}
             {item.attachments.length > 0 && <AttachmentLinks chatId={chat.id} attachments={item.attachments} />}
           </div>
-          {forkId && <ForkAction chat={chat} eventId={forkId} preview={item.text} onForked={onForked} onError={onError} />}
+          <div className="flex items-center gap-2">
+            {forkId && <ForkAction chat={chat} eventId={forkId} preview={item.text} onForked={onForked} onError={onError} />}
+            <ItemTime at={item.at} />
+          </div>
         </div>
       );
     case "message":
       return <div>
         <div className="mb-1 flex flex-wrap items-center gap-2 text-[12px] font-medium text-muted-foreground">
           <span>{roleName(item.role, agents)}{item.streaming ? " · 작성 중…" : ""}</span>
+          <ItemTime at={item.at} />
           {forkId && <ForkAction chat={chat} eventId={forkId} preview={item.text} onForked={onForked} onError={onError} />}
         </div>
         {item.room && !nested ? <RoomText text={item.text} /> : <Md text={item.text} />}
@@ -473,6 +482,7 @@ function ItemBody({ item, chat, agents, consults, live, onError, onForked, neste
     case "worker-acceptance":
       return <div className="flex flex-wrap gap-x-2 text-[12px]" data-testid="worker-acceptance">
         <span className="font-medium">{roleName(item.role, agents)}</span><span>{WORKER_ACCEPTANCE}</span><span className="text-muted-foreground">자동 확인</span>
+        <ItemTime at={item.at} />
       </div>;
     case "tool":
       return (
@@ -497,9 +507,10 @@ function ItemBody({ item, chat, agents, consults, live, onError, onForked, neste
           <div className="flex flex-wrap items-center gap-1.5 text-[12.5px]">
             <span className="font-medium">{roleName(item.from, agents)} → {roleName(item.to, agents)}</span>
             <span className="rounded border px-1.5 text-[11px]">{CONSULT_KIND_LABEL[item.consultKind]}</span>
+            <ConsultTime at={item.at} endedAt={item.endedAt} />
             <span data-testid="remote-consult-status" className={cn("text-[11.5px]", status === "running" ? "text-primary" : status === "done" ? "text-success" : "text-destructive")}>{CONSULT_STATUS_LABEL[status]}</span>
           </div>
-          <details className="mt-1.5 text-[12.5px]"><summary className="cursor-pointer text-muted-foreground">요청 내용</summary><div className="mt-1.5"><Md text={item.request} /></div></details>
+          <details open={item.from === "orch"} className="mt-1.5 text-[12.5px]"><summary className="cursor-pointer text-muted-foreground">요청 내용</summary><div className="mt-1.5"><Md text={item.request} /></div></details>
           {/* Remote is the short main chat: the full report stays in the desktop master view; a failure keeps its reason. */}
           {reason && <div data-testid="remote-consult-error" className="mt-1.5 break-words text-[12.5px] text-destructive">{reason}</div>}
           {item.consultKind === "review" && <ReviewBlock {...consultCardReview(item, consult)} />}
@@ -518,9 +529,11 @@ function ItemBody({ item, chat, agents, consults, live, onError, onForked, neste
     case "ask":
       return <Ask item={item} chat={chat} live={live} onError={onError} />;
     case "peer":
-      return <div className="rounded-md bg-muted/50 px-2.5 py-1.5 text-[12.5px]"><span className="font-medium">{roleName(item.from, agents)} → {roleName(item.to, agents)}</span> <span className="whitespace-pre-wrap text-muted-foreground">{item.text}</span></div>;
+      return <div className="rounded-md bg-muted/50 px-2.5 py-1.5 text-[12.5px]"><span className="font-medium">{roleName(item.from, agents)} → {roleName(item.to, agents)}</span> <ItemTime at={item.at} /> <span className="whitespace-pre-wrap text-muted-foreground">{item.text}</span></div>;
     case "notice":
-      return <div className={cn("text-[12.5px]", item.tone === "info" ? "text-muted-foreground" : "text-destructive")}>{item.text}</div>;
+      if (item.threadUpdate) return <Card><div className="mb-1 text-xs text-muted-foreground"><button className="hover:underline" type="button" onClick={() => item.threadId && onOpenChat?.(item.threadId)}>#{item.threadId} {item.threadUpdate.title}</button> · {item.threadUpdate.worker ?? (item.threadUpdate.state === "result" ? "작업 결과" : "작업 안내")} <ItemTime at={item.at} /></div><Md text={item.text} /></Card>;
+      if (item.brief) return <div className="text-sm"><strong>마스터</strong> <ItemTime at={item.at} /> {item.brief}</div>;
+      return <div className={cn("text-[12.5px]", item.tone === "info" ? "text-muted-foreground" : "text-destructive")}>{item.text} <ItemTime at={item.at} /></div>;
     case "artifacts":
       return <Card className="text-[12.5px]"><div className="mb-1 font-medium">산출물</div><ul className="font-mono text-[11.5px]">{item.paths.map(p => <li key={p} className="break-all">{p}</li>)}</ul></Card>;
   }
@@ -589,10 +602,10 @@ function Ask({ item, chat, live, onError }: { item: Extract<Item, { kind: "ask" 
   return (
     <div data-ask-id={item.id} tabIndex={-1}>
     <Card className={cn(open && "border-warning/60")}>
-      <div className="mb-1 text-[12px] font-medium text-muted-foreground">마스터의 질문</div>
+      <div className="mb-1 text-[12px] font-medium text-muted-foreground">마스터의 질문 <ItemTime at={item.at} /></div>
       <Md text={item.question} />
       {item.answer === EXPIRED_ASK_ANSWER ? <div className="mt-2 text-[12px] text-muted-foreground">이미 종료되었거나 만료된 질문입니다.</div>
-        : item.answer !== undefined ? <div className="mt-2 text-[13px]"><span className="text-muted-foreground">답변 · </span>{item.answer}</div>
+        : item.answer !== undefined ? <div className="mt-2 text-[13px]"><span className="text-muted-foreground">답변 · </span>{item.answer} {item.answeredAt !== undefined && <ItemTime at={item.answeredAt} />}</div>
         : open ? (
           <div className="mt-2.5 grid gap-2">
             {item.options.length > 0 && <div className="flex flex-wrap gap-2">{item.options.map(o => <Btn key={o} variant="outline" disabled={pending} onClick={() => void send(o)}>{o}</Btn>)}</div>}

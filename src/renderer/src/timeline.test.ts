@@ -17,6 +17,15 @@ function liveEvent(node: NodeId, role: Role | null, payload: AgentEvent, at: num
 
 const emptyAttachments = [];
 
+test("stream previews settle on the same saved reply time as a reopened chat", () => {
+  const delta = liveEvent("orch", "orch", { type: "text_delta", text: "안" }, 500);
+  const saved = { ...event("orch", "orch", { type: "text", text: "안녕" }), at: 900 };
+  assert.equal(buildItems([delta], undefined, true).find(i => i.kind === "message")?.at, delta.at);
+  for (const events of [[delta, saved], [saved]]) {
+    assert.equal(buildItems(events, undefined, false).find(i => i.kind === "message")?.at, saved.at);
+  }
+});
+
 test("legacy unanswered questions expire at the master turn boundary and never revive in a later turn", () => {
   const ask = event("orch", "orch", { type: "ask_user", id: "old", question: "이전 질문", options: ["예"] });
   const end = event("orch", "orch", { type: "turn_end", ok: true });
@@ -35,7 +44,11 @@ test("plan confirmations survive successful master turns, and actual answers rep
   assert.equal(items.find(i => i.kind === "ask")?.answer, undefined);
   items = apply(items, event("orch", null, { type: "user", text: "새 작업", attachments: [] }));
   assert.equal(items.find(i => i.kind === "ask")?.answer, EXPIRED_ASK_ANSWER);
-  items = apply(items, event("orch", null, { type: "ask_user_answer", id: "plan", answer: "다른 창에서 답변" }));
+  const reply = event("orch", null, { type: "ask_user_answer", id: "plan", answer: "다른 창에서 답변" });
+  items = apply(items, reply);
+  const card = items.find(i => i.kind === "ask");
+  assert.equal(card?.at, ask.at);
+  assert.equal(card?.answeredAt, reply.at);
   assert.equal(items.find(i => i.kind === "ask")?.answer, "다른 창에서 답변");
 });
 
@@ -90,7 +103,7 @@ test("direct collaboration messages appear in sender and recipient views", () =>
   for (const view of ["w1", "w2", "consult:2"] as const) {
     const items = buildItems(events, view);
     assert.equal(items.length, 1);
-    assert.deepEqual(items[0], { kind: "peer", key: `e${events[0].id}`, from: "w1", to: "w2", text: "resultId contract" });
+    assert.deepEqual(items[0], { kind: "peer", at: events[0].at, key: `e${events[0].id}`, from: "w1", to: "w2", text: "resultId contract" });
   }
   assert.equal(buildItems(events, "w3").length, 0);
 });

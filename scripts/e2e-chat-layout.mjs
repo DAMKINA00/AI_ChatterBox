@@ -103,6 +103,9 @@ try {
 
   const userTime = page.locator('[data-testid="user-message"] [data-testid="item-time"]');
   const agentTime = page.locator('[data-testid="agent-message"] [data-testid="item-time"]');
+  await page.mouse.move(2, 2);
+  const alwaysVisible = locator => locator.evaluate(el => el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !el.closest(".chat-actions"));
+  check("request and answer times are readable without hover", await alwaysVisible(userTime) && await alwaysVisible(agentTime));
   check("user row keeps the stored local HH:mm", (await userTime.textContent()) === localClock(userAt));
   check("agent row keeps the stored local HH:mm", (await agentTime.textContent()) === localClock(agentAt));
   check("times expose full local dates in title", (await userTime.getAttribute("title"))?.includes("2024") && (await agentTime.getAttribute("title"))?.includes("2024"));
@@ -138,7 +141,8 @@ try {
   await page.screenshot({ path: join(base, "conversation-light.png") });
   await page.locator(".chat-conversation").first().screenshot({ path: join(base, "reading-column.png") });
   await page.locator('[data-testid="chat-node"][data-chat-id="1"] button[aria-label="펼치기"]').click();
-  await page.getByText("마스터 대화", { exact: true }).first().click();
+  check("the main chat replaces the duplicate master row", await page.getByText("마스터 대화", { exact: true }).count() === 0);
+  check("the sidebar displays the chat number", await page.getByTestId("chat-number").first().innerText() === "#1");
   await page.getByTestId("task-list-toggle").click();
   check("master timeline includes successful tool details", await page.getByTestId("tool-card").count() === 1);
   const chat = await page.evaluate(async () => (await window.chatterbox.listChats(1))[0]);
@@ -160,6 +164,44 @@ try {
   check("compact window keeps both send controls visible", await page.locator('[data-testid="send-next"]').isVisible() && await page.locator('[data-testid="send"]').isVisible());
   check("compact window has no horizontal document overflow", await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await page.screenshot({ path: join(base, "conversation-compact.png") });
+  await page.getByTestId("open-project-conversation").click();
+  await page.getByTestId("project-threads").waitFor();
+  const projectChat = await page.evaluate(async () => (await window.chatterbox.listChats()).find(c => c.projectCoordinator));
+  await app.evaluate(({ BrowserWindow }, id) => {
+    const send = (eventId, event) => BrowserWindow.getAllWindows()[0].webContents.send("chat:event", {
+      id: eventId, chatId: id, node: "orch", role: event.type === "text" ? "orch" : null, at: Date.now(), event,
+    });
+    send(20, { type: "notice", threadId: 1, threadUpdate: { title: "포트폴리오 정리", state: "assigned" }, text: "사진을 원본과 웹용으로 정리" });
+    send(21, { type: "text", text: "접수만 된 상태이고, 아직 완료는 아닙니다." });
+    send(22, { type: "notice", threadId: 1, threadUpdate: { title: "포트폴리오 정리", worker: "지피티 1호", state: "delegated" }, text: "원본을 유지하고 웹용 사본만 축소하세요." });
+    send(23, { type: "notice", threadId: 1, threadUpdate: { title: "포트폴리오 정리", state: "result" }, text: "**18장**을 정리했습니다." });
+  }, projectChat.id);
+  const result = page.locator('[data-testid="thread-update"][data-state="result"]');
+  await result.waitFor();
+  check("project assignment and result are both visible", await page.getByTestId("thread-update").count() === 3 && (await result.innerText()).includes("18장"));
+  check("all project assignment, delegation and result cards have timestamps", await page.locator('[data-testid="thread-update"] time[datetime]').count() === 3);
+  check("project dispatch skips redundant disclaimer", await page.getByText(/접수만 된 상태/).count() === 0);
+  await page.screenshot({ path: join(base, "project-result.png") });
+  await result.getByRole("button", { name: /포트폴리오/ }).click();
+  await page.getByTestId("chat-title").filter({ hasText: "포트폴리오 정리" }).waitFor();
+  check("result opens its original task", await page.getByTestId("project-threads").count() === 0);
+  await app.evaluate(({ BrowserWindow }, at) => {
+    const send = (id, role, event) => BrowserWindow.getAllWindows()[0].webContents.send("chat:event", {
+      id, chatId: 1, node: "orch", role, at: at + (id - 30) * 60000, event,
+    });
+    send(30, "orch", { type: "dispatch", mode: "delegated", reason: "사진 정리", brief: "웹용 사본을 확인하겠습니다.", instructionId: 1 });
+    send(31, "orch", { type: "consult_start", consultId: 8, from: "orch", to: "w1", kind: "review", request: "웹용 사본을 검사하세요." });
+    send(32, "w1", { type: "consult_ack", consultId: 8 });
+    send(33, "orch", { type: "consult_end", consultId: 8, status: "done", summary: "확인했습니다.", files: [] });
+    send(34, "orch", { type: "ask_user", id: "archive", question: "사본을 저장할까요?", options: [] });
+    send(35, null, { type: "ask_user_answer", id: "archive", answer: "네" });
+  }, agentAt);
+  await page.getByTestId("ask-card").waitFor();
+  for (const [testId, offsets] of [["master-brief", [0]], ["consult-request-toggle", [1, 3]], ["worker-acceptance", [2]], ["ask-card", [4, 5]]]) {
+    const times = await page.getByTestId(testId).locator("time").evaluateAll(nodes => nodes.map(node => node.dateTime));
+    check(testId + " uses its own event times", JSON.stringify(times) === JSON.stringify(offsets.map(n => new Date(agentAt + n * 60000).toISOString())));
+  }
+  await page.screenshot({ path: join(base, "message-times.png") });
   await app.close();
   app = undefined;
   const reopened = await launch(data);

@@ -861,15 +861,35 @@ export class Store {
   }
 
   /** A later direct user turn must not send its result to a previous project assignment. */
-  coordinatorForTurn(chat: Chat): number | undefined {
+  coordinatorForTurn(chat: Chat, instructionId?: number) {
+    if (chat.projectCoordinator || chat.archived) return;
     const parent = this.db.prepare("SELECT id FROM chats WHERE project_id=? AND project_coordinator=1 AND archived=0").get(chat.projectId);
     if (!parent) return;
     const latest = this.db.prepare("SELECT id FROM chat_events WHERE chat_id=? AND type='user' ORDER BY id DESC LIMIT 1").get(chat.id);
-    if (!latest) return;
-    const receipt = this.db.prepare(`SELECT 1 FROM chat_events WHERE chat_id=? AND type='notice' AND id>?
-      AND json_extract(payload_json,'$.threadId')=? AND json_extract(payload_json,'$.threadEventId')=? LIMIT 1`)
+    if (!latest || (instructionId && latest.id !== instructionId)) return;
+    // Only the original receipt links the two chats. A terminal update consumes that link.
+    const link = this.db.prepare(`SELECT json_extract(payload_json,'$.sourceInstruction') AS source FROM chat_events
+      WHERE chat_id=? AND type='notice' AND id>? AND json_extract(payload_json,'$.threadId')=?
+      AND json_extract(payload_json,'$.threadEventId')=? ORDER BY id DESC LIMIT 1`)
       .get(parent.id, latest.id, chat.id, latest.id);
-    return receipt ? Number(parent.id) : undefined;
+    if (link?.source) return { parentId: Number(parent.id), eventId: Number(latest.id) };
+  }
+
+  /** Only the final master reply from this assignment. Never copy a tool log or an earlier turn. */
+  threadAnswer(chatId: number, eventId: number): string {
+    const row = this.db.prepare(`SELECT json_extract(payload_json,'$.text') AS body FROM chat_events
+      WHERE chat_id=? AND node='orch' AND role='orch' AND type='text' AND id>?
+      AND length(trim(json_extract(payload_json,'$.text'))) > 0 ORDER BY id DESC LIMIT 1`).get(chatId, eventId);
+    return String(row?.body ?? "").trim();
+  }
+
+  recentThreadResults(chatId: number) {
+    return this.db.prepare(`SELECT json_extract(payload_json,'$.threadId') AS chatId,
+      substr(json_extract(payload_json,'$.text'),1,900) AS reply FROM chat_events
+      WHERE chat_id=? AND type='notice' AND json_extract(payload_json,'$.threadUpdate.state')='result'
+      AND EXISTS (SELECT 1 FROM chats child JOIN chats parent ON parent.project_id=child.project_id
+        WHERE parent.id=chat_events.chat_id AND child.id=json_extract(chat_events.payload_json,'$.threadId') AND child.archived=0)
+      ORDER BY id DESC LIMIT 5`).all(chatId);
   }
 
   dispatchedThreads(chatId: number, instructionId: number): number[] {

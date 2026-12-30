@@ -1,7 +1,6 @@
 // Folds TimelineEvents into display items for one view of a chat:
-//  - unified (default): user + orchestrator, with each consult as a card holding the worker's events.
-//    It reads as the group chat: the app's consult-result copies, 1:1 messages and top-level tool cards are
-//    left to the master/worker/consult views (stored events and team delivery are unchanged).
+//  - unified (default): master conversation and tools, worker assignments and group messages.
+//    Worker-to-worker messages stay private, and consult reports appear once inside their cards.
 //  - "orch" / "claude" / "gpt": one conversation, flat
 //  - "consult:N": one consult
 import { isAgentExpression, isWorkerKey } from "../../shared/types";
@@ -50,12 +49,13 @@ type ItemKinds =
       review?: ReviewResult;
       children: Item[];
       at: number;
+      endedAt?: number;
     }
   | { kind: "image"; key: string; role: Role; node: NodeId; id: string; status: "running" | "done" | "error"; prompt?: string; attachment?: AttachmentRef; error?: string }
-  | { kind: "ask"; key: string; id: string; question: string; options: string[]; answer?: string; planConfirm?: true }
-  | { kind: "peer"; key: string; from: Role; to: Role; text: string }
+  | { kind: "ask"; key: string; at: number; answeredAt?: number; id: string; question: string; options: string[]; answer?: string; planConfirm?: true }
+  | { kind: "peer"; key: string; at: number; from: Role; to: Role; text: string }
   /** origin "system": an app status line from the group chat; detail keeps its full original text. */
-  | { kind: "notice"; key: string; tone: "error" | "auth" | "info"; text: string; detail?: string; origin?: "system" };
+  | { kind: "notice"; key: string; at: number; tone: "error" | "auth" | "info"; text: string; detail?: string; origin?: "system"; brief?: string; threadId?: number; threadUpdate?: Extract<AgentEvent, { type: "notice" }>["threadUpdate"] };
 
 /**
  * clippedEventIds: a history page shortened the event(s) this item shows (long messages, consult requests
@@ -227,7 +227,7 @@ const copyFold = (state: FoldState): FoldState => ({ top: state.top, consultTarg
 /** Group chat line as a display item; the main view drops result copies before this. */
 function roomItem(e: TimelineEvent, ev: Extract<AgentEvent, { type: "room_message" }>, provenance: RoomProvenance): Item {
   const key = e.id ? `e${e.id}` : `live-${e.node}-${e.role ?? "orch"}`;
-  if (provenance.kind === "system") return { kind: "notice", key, tone: "info", text: systemBrief(ev.text), detail: ev.text, origin: "system" };
+  if (provenance.kind === "system") return { kind: "notice", key, at: e.at, tone: "info", text: systemBrief(ev.text), detail: ev.text, origin: "system" };
   // No eventId: a group message is not a fork point, even when the master wrote it.
   return { kind: "message", key, role: ev.from, node: "orch", text: ev.text, streaming: false, expression: "neutral", at: e.at, room: true, ...(provenance.kind === "result" ? { origin: "result" as const } : {}) };
 }
@@ -258,17 +258,10 @@ function foldEvents(events: TimelineEvent[], view: View, state: FoldState, start
       top = [...top, roomItem(e, e.event, provenance)];
       continue;
     }
-    if (view === undefined) {
-      // 1:1 traffic (including check_agent prompts) belongs to the sender/recipient views.
-      if (e.event.type === "peer_message") continue;
-      if (consultOf(e.node) === null) {
-        // Top-level tool logs stay in the master/worker views; a hidden call still ends the open stream.
-        if (e.event.type === "tool_call") {
-          top = closeStream(top, (e.role ?? "orch") as Role, e.node);
-          continue;
-        }
-        if (e.event.type === "tool_result") continue;
-      }
+    // Include both sides of the master's direct exchanges, even when routed to a consult.
+    if (view === undefined && e.event.type === "peer_message") {
+      if (e.event.from === "orch" || e.event.to === "orch") top = apply(top, e);
+      continue;
     }
     const where = belongs(e, view, consultTargets);
     if (!where) continue;
@@ -379,6 +372,20 @@ export function createTimelineCache(limit = 6) {
 
 export const chatTimelines = createTimelineCache();
 
+/** Older coordinators added a stock disclaimer after dispatch. Keep the stored transcript
+ * intact, and never trim a user message, child result, or a reply to a status question. */
+export function projectTimeline(items: Item[]): Item[] {
+  let assigned = false;
+  return items.flatMap((item): Item[] => {
+    if (item.kind === "user") assigned = false;
+    if (item.kind === "notice" && item.threadId && (item.threadUpdate?.state === "assigned" ||
+        item.threadUpdate?.state === "queued" || !item.threadUpdate)) assigned = true;
+    if (!assigned || item.kind !== "message" || item.role !== "orch" || item.room) return [item];
+    const text = item.text.replace(/(?:^|\s+)(?:현재(?:는)?\s*)?(?:접수만\s*된\s*상태(?:이고|이며|입니다)|접수된\s*상태(?:이고|이며|입니다))[,，.]?\s*아직\s*완료(?:된\s*것)?(?:는|가)?\s*아닙니다[.!]?\s*$/u, "");
+    return text === item.text ? [item] : text.trim() ? [{ ...item, text: text.trimEnd() }] : [];
+  });
+}
+
 function closeHistory(items: Item[]): Item[] {
   let changed = false;
   const next = items.map((item) => {
@@ -434,7 +441,7 @@ export function apply(items: Item[], e: TimelineEvent, expression?: AgentExpress
       // Without consult facts only an explicit kind or the status-check wrapper is recognized.
       return [...items, roomItem(e, ev, roomProvenance(ev))];
     case "peer_message":
-      return [...items, { kind: "peer", key, from: ev.from, to: ev.to, text: ev.text }];
+      return [...items, { kind: "peer", key, at: e.at, from: ev.from, to: ev.to, text: ev.text }];
     case "agent_usage":
       return items;
     case "expression":
@@ -460,7 +467,7 @@ export function apply(items: Item[], e: TimelineEvent, expression?: AgentExpress
       const i = items.findLastIndex((x) => x.kind === "message" && x.streaming && x.role === role && x.node === node);
       if (i >= 0) {
         const message = items[i] as Extract<Item, { kind: "message" }>;
-        return [...items.slice(0, i), { ...message, text: ev.text, streaming: false, eventId: e.id || undefined }, ...items.slice(i + 1)];
+        return [...items.slice(0, i), { ...message, at: e.at, text: ev.text, streaming: false, eventId: e.id || undefined }, ...items.slice(i + 1)];
       }
       return [...closeStream(items, role, node), { kind: "message", key: e.id ? key : nextLiveMessageKey(items, role, node), role, node, text: ev.text, streaming: false, expression: expression ?? "neutral", at: e.at, eventId: e.id || undefined }];
     }
@@ -504,12 +511,12 @@ export function apply(items: Item[], e: TimelineEvent, expression?: AgentExpress
       ];
     case "consult_end":
       return items.map((x) =>
-        x.kind === "consult" && x.consultId === ev.consultId ? { ...x, status: ev.status, summary: ev.summary, files: ev.files } : x,
+        x.kind === "consult" && x.consultId === ev.consultId ? { ...x, endedAt: e.at, status: ev.status, summary: ev.summary, files: ev.files } : x,
       );
     case "dispatch":
       return [
         ...closeStream(items, role, node),
-        { kind: "notice", key, tone: "info", text: `${ev.dualInvestigation ? "중요 오류 · 클로드와 지피티가 각각 조사합니다" : ev.mode === "direct" ? "마스터가 직접 처리합니다" : "마스터가 작업을 나눕니다"} · ${ev.reason}${ev.reviewReason ? " · 교차 리뷰 사유: " + ev.reviewReason : ""}` },
+        { kind: "notice", key, at: e.at, tone: "info", ...(ev.brief ? { brief: ev.brief } : {}), text: `${ev.dualInvestigation ? "중요 오류 · 클로드와 지피티가 각각 조사합니다" : ev.mode === "direct" ? "마스터가 직접 처리합니다" : "마스터가 작업을 나눕니다"} · ${ev.reason}${ev.reviewReason ? " · 교차 리뷰 사유: " + ev.reviewReason : ""}` },
       ];
     case "image_generation": {
       const existingIndex = items.findIndex((x) => x.kind === "image" && x.role === role && x.node === node && x.id === ev.id);
@@ -525,23 +532,24 @@ export function apply(items: Item[], e: TimelineEvent, expression?: AgentExpress
       ];
     }
     case "ask_user":
-      return [...closeStream(items, role, node), { kind: "ask", key: key, id: ev.id, question: ev.question, options: ev.options, ...(ev.planConfirm ? { planConfirm: true as const } : {}) }];
+      return [...closeStream(items, role, node), { kind: "ask", key: key, at: e.at, id: ev.id, question: ev.question, options: ev.options, ...(ev.planConfirm ? { planConfirm: true as const } : {}) }];
     case "ask_user_answer":
-      return items.map((x) => (x.kind === "ask" && x.id === ev.id ? { ...x, answer: ev.answer } : x));
+      return items.map((x) => (x.kind === "ask" && x.id === ev.id ? { ...x, answeredAt: e.at, answer: ev.answer } : x));
     case "notice":
-      return [...items, { kind: "notice", key: key, tone: "info", text: ev.text }];
+      return [...items, { kind: "notice", key, at: e.at, tone: ev.threadUpdate?.state === "error" ? "error" : "info", text: ev.text,
+        ...(ev.threadId ? { threadId: ev.threadId, threadUpdate: ev.threadUpdate } : {}) }];
     // Shown in the pinned plan panel / goal bar, not as timeline items.
     case "plan_update":
     case "plan_state":
     case "goal_update":
       return items;
     case "error":
-      return [...closeStream(items, role, node), { kind: "notice", key: key, tone: ev.kind === "auth" ? "auth" : "error", text: ev.message }];
+      return [...closeStream(items, role, node), { kind: "notice", key: key, at: e.at, tone: ev.kind === "auth" ? "auth" : "error", text: ev.message }];
     case "turn_end": {
       const closed = closeStream(items, role, node);
-      if (ev.interrupted) return [...closed, { kind: "notice", key: key, tone: "info", text: "중지됨" }];
+      if (ev.interrupted) return [...closed, { kind: "notice", key: key, at: e.at, tone: "info", text: "중지됨" }];
       if (!ev.ok && ev.error && !closed.some((x) => x.kind === "notice" && x.text.includes(ev.error!)))
-        return [...closed, { kind: "notice", key: key, tone: "error", text: ev.error }];
+        return [...closed, { kind: "notice", key: key, at: e.at, tone: "error", text: ev.error }];
       return closed;
     }
   }

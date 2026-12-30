@@ -62,10 +62,14 @@ export function bridgeConnected(mcpServers: unknown): boolean {
  */
 export function bridgeDenyNotice(missing: readonly string[], rules: readonly BridgeDenyRule[]): string | undefined {
   if (!missing.length) return undefined;
-  const short = (names: readonly string[]) => names.map((n) => n.replace(`${BRIDGE_TOOL_PREFIX}__`, "")).join(", ");
+  const short = (names: readonly string[]) => names.map(n => n.replace(`${BRIDGE_TOOL_PREFIX}__`, "")).join(", ");
+  const matches = rules.flatMap(({ file, rules }) => {
+    const relevant = rules.filter(rule => [BRIDGE_TOOL_PREFIX, BRIDGE_TOOL_PREFIX + "__*", ...missing].includes(rule.trim()));
+    return relevant.length ? [`${file} · ${short(relevant)}`] : [];
+  });
   return [
-    `이 Claude 세션에 앱 협업 도구가 빠져 있습니다: ${short(missing)}.`,
-    ...(rules.length ? ["원인으로 보이는 Claude 설정의 permissions.deny:", ...rules.map((r) => `- ${r.file}: ${short(r.rules)}`)] : ["Claude 설정(permissions.deny 등)에서 이 도구가 막혔는지 확인하세요."]),
-    "deny 규칙은 앱의 허용 설정보다 우선하므로, 해당 항목을 지워야 병렬 배정·메시지 도구를 쓸 수 있습니다. (토큰 절약 플러그인이 쓰지 않는 도구로 보고 추가했을 수 있습니다.)",
+    `Claude에서 사용할 수 없는 협업 도구 · ${short(missing)}`,
+    ...(matches.length ? ["permissions.deny에서 해당 규칙을 확인한 뒤 Claude 세션을 다시 시작하세요.", ...matches]
+      : ["Claude의 도구 연결과 권한 설정을 확인하세요."]),
   ].join("\n");
 }

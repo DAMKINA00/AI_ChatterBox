@@ -48,7 +48,7 @@ for (const c of chats) {
   await page.locator(`[data-testid="chat-node"][data-chat-id="${c.id}"]`).getByLabel("펼치기").click().catch(() => undefined);
   await page.waitForTimeout(500);
   const labels = await page.locator(`[data-testid="chat-node"][data-chat-id="${c.id}"] [data-testid="tree-node"]`).allTextContents();
-  check(`chat ${c.id} tree shows 마스터 and workers`, labels.some((l) => l.includes("마스터 대화")) && (teams[c.id] ?? []).every((a) => labels.some((l) => l.includes(a.nickname))), labels.join(" | "));
+  check(`chat ${c.id} tree shows workers without duplicate master`, !labels.some((l) => l.includes("마스터 대화")) && (teams[c.id] ?? []).every((a) => labels.some((l) => l.includes(a.nickname))), labels.join(" | "));
 }
 await shot(page, "v021-userdb-copy.png");
 await app.close();

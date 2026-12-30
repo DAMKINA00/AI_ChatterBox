@@ -84,7 +84,7 @@ const node = page.locator(`[data-testid="chat-node"][data-chat-id="${c.id}"]`);
 await node.getByLabel("펼치기").click();
 await page.waitForTimeout(500);
 const labels = await node.locator('[data-testid="tree-node"]').allTextContents();
-check("tree lists 마스터, workers and consults (from → to)", labels.some((l) => l.includes("마스터 대화")) && labels.some((l) => /클로드 2호/.test(l)) && labels.some((l) => /협의 \d+ · .+ → .+/.test(l)), labels.join(" | "));
+check("tree shows workers without duplicate master and consults (from → to)", !labels.some((l) => l.includes("마스터 대화")) && labels.some((l) => /클로드 2호/.test(l)) && labels.some((l) => /협의 \d+ · .+ → .+/.test(l)), labels.join(" | "));
 await shot(page, `v030-team-${orch.split(":")[0]}.png`);
 
 // ---- 2. out-of-scope write is denied

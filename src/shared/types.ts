@@ -438,7 +438,7 @@ export type AgentEvent =
   | { type: "peer_message"; from: Role; to: Role; text: string }
   | { type: "artifacts"; paths: string[] }
   | { type: "agent_usage"; metrics: AgentMetrics }
-  | { type: "dispatch"; instructionId: number; mode: "direct" | "delegated"; reason: string; dualInvestigation?: boolean; reviewReason?: string }
+  | { type: "dispatch"; brief?: string; instructionId: number; mode: "direct" | "delegated"; reason: string; dualInvestigation?: boolean; reviewReason?: string }
   | { type: "image_generation"; id: string; status: "running" | "done" | "error"; prompt?: string; attachment?: AttachmentRef; error?: string }
   | { type: "expression"; expression: AgentExpression }
   /** plan: sent while plan mode was on (a planning request or a revision of the waiting proposal). */
@@ -476,7 +476,8 @@ export type AgentEvent =
   | { type: "plan_state"; state: PlanState; planId?: number; reason?: string; version?: number }
   | { type: "goal_update"; goal: ChatGoal | null }
   | { type: "turn_end"; ok: boolean; error?: string; interrupted?: boolean }
-  | { type: "notice"; text: string; cliAccountId?: CliAccountId; threadId?: number; sourceInstruction?: number; threadEventId?: number }
+  | { type: "notice"; text: string; cliAccountId?: CliAccountId; threadId?: number; sourceInstruction?: number; threadEventId?: number;
+      threadUpdate?: { title: string; state: "assigned" | "queued" | "delegated" | "result" | "error" | "stopped" | "plan"; worker?: string } }
   | { type: "error"; message: string; kind?: "auth" | "missing_cli" | "process" };
 
 /**

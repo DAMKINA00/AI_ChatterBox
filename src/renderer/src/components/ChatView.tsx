@@ -5,7 +5,6 @@ import {
   AGENT_LABEL,
   parseOrchestrator,
   roleName,
-  MASTER_LABEL,
   CONSULT_KIND_LABEL,
   type AgentExpression,
   type AgentKind,
@@ -23,7 +22,7 @@ import { api, cn, errorMessage } from "../lib/utils";
 import { retryHistory, stateEventsOf, useStore } from "../store";
 import type { PendingApproval } from "../../../shared/event-page";
 import { withoutAnswered } from "../lib/history-load";
-import { buildItems, chatTimelines, latestExpression, markClipped, planOf } from "../timeline";
+import { buildItems, chatTimelines, latestExpression, markClipped, planOf, projectTimeline } from "../timeline";
 import { GoalBar, PlanAskNotice, PlanHistory, PlanPanel } from "./PlanGoal";
 import { planHistory } from "../lib/plan-history";
 import { planVersion } from "../lib/plan-view";
@@ -56,7 +55,8 @@ import { isRemote, useMobile } from "../lib/remote-mode";
 import { forgetOutgoing, sendOutgoing, useOutgoing } from "../lib/outgoing-messages";
 import { pendingWorkerApprovals, runningAssignments, workerActivity, type WorkerActivity } from "../lib/worker-activity";
 
-export function ChatView({ chat, project, node }: { chat: Chat; project: Project; node?: NodeId }) {
+export function ChatView({ chat, project, node: selected }: { chat: Chat; project: Project; node?: NodeId }) {
+  const node = selected === "orch" ? undefined : selected;
   const events = useStore((s) => s.events[chat.id]);
   const history = useStore((s) => s.history[chat.id]);
   const loadError = useStore((s) => s.loadErrors[chat.id]);
@@ -64,7 +64,7 @@ export function ChatView({ chat, project, node }: { chat: Chat; project: Project
   const all = useMemo(() => stateEventsOf(events, history), [events, history]);
   const consults = useStore((s) => s.consults[chat.id]);
   const busy = chat.status === "working" || chat.status === "approval";
-  const workerView = !!node && node !== "orch";
+  const workerView = !!node;
   const waitingWorkers = useMemo(() => pendingWorkerApprovals(all), [all]);
   const running = useMemo(() => runningAssignments(chat.status, consults, waitingWorkers), [chat.status, consults, waitingWorkers]);
   const liveConsult = workerView && busy ? consults?.findLast(consult => consult.status === "running" &&
@@ -78,12 +78,13 @@ export function ChatView({ chat, project, node }: { chat: Chat; project: Project
     e.event.type === "user" && e.event.clientMessageId ? [e.event.clientMessageId] : []) ?? [] : []), [events, outgoing.length]);
   useEffect(() => { if (confirmed.size) forgetOutgoing(chat.id, confirmed); }, [chat.id, confirmed]);
   const items = useMemo(() => {
-    const persisted = events ? markClipped(chatTimelines.build(chat.id, events, node, streamBusy), events) : [];
-    if (!outgoing.length || node && node !== "orch") return persisted;
+    const historyItems = events ? markClipped(chatTimelines.build(chat.id, events, node, streamBusy), events) : [];
+    const persisted = chat.projectCoordinator ? projectTimeline(historyItems) : historyItems;
+    if (!outgoing.length || node) return persisted;
     return [...persisted, ...outgoing.filter(message => !confirmed.has(message.id)).map(message => ({
       ...message, kind: "user" as const, key: `outgoing:${message.id}`, submission: message.failure ? "failed" as const : "sending" as const,
     }))];
-  }, [chat.id, events, node, streamBusy, outgoing, confirmed]);
+  }, [chat.id, chat.projectCoordinator, events, node, streamBusy, outgoing, confirmed]);
   const instructionAt = useMemo(() => latestInstructionAt(all, chat.createdAt), [all, chat.createdAt]);
   const [dragging, setDragging] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -98,7 +99,7 @@ export function ChatView({ chat, project, node }: { chat: Chat; project: Project
   const ended = useMemo(() => planHistory(all), [all]);
   // Only while the turn is live: a question left unanswered by an ended turn is no longer waited on.
   const askId = useMemo(() => planAskId(all, chat.status, !!chat.planMode, !!plan), [all, chat.status, chat.planMode, plan]);
-  const canAttach = !node || node === "orch";
+  const canAttach = !node;
 
   useEffect(() => {
     const keydown = (e: KeyboardEvent) => {
@@ -120,7 +121,7 @@ export function ChatView({ chat, project, node }: { chat: Chat; project: Project
       const c = consults?.find((x) => x.id === Number(node.slice(8)));
       return c ? `협의 ${c.seq} · ${roleName(c.fromRole, agents)} → ${roleName(c.toRole, agents)} · ${CONSULT_KIND_LABEL[c.kind]}` : "협의";
     }
-    return node === "orch" ? `${MASTER_LABEL} 대화` : roleName(node as "orch", agents);
+    return roleName(node as Role, agents);
   }, [node, consults, agents]);
   const streamRole: Role | undefined = node?.startsWith("consult:") ? consults?.find(c => c.id === Number(node.slice(8)))?.toRole : node as Role | undefined;
   const masterExpression = useMemo(() => latestExpression(all, "orch"), [all]);
@@ -171,10 +172,10 @@ export function ChatView({ chat, project, node }: { chat: Chat; project: Project
         <OlderApprovals chatId={chat.id} before={history.snapshotAt} first={history.snapshot.approvals.pending} total={history.snapshot.approvals.total} />
       )}
       <Timeline key={node ?? "all"} items={items} chatId={chat.id} role={streamRole} busy={streamBusy} awaitingUser={awaitingUser} lastActiveAt={liveConsult ? activity?.at ?? liveConsult.startedAt : chat.lastActiveAt} instructionAt={liveConsult?.startedAt ?? instructionAt} activity={activity} empty={!items.length && !history?.hasMore} loading={!events && !items.length} loadError={loadError}
-        hasOlder={!!history?.hasMore} loadingOlder={!!history?.loadingOlder} masterView={!node || node === "orch"} mainView={!node}
+        hasOlder={!!history?.hasMore} loadingOlder={!!history?.loadingOlder} masterView={!node} mainView={!node}
         searchOpen={searchOpen} searchQuery={searchQuery} onSearchQuery={setSearchQuery} onCloseSearch={() => { setSearchOpen(false); setSearchQuery(""); }} />
       {chat.status === "interrupted" && <InterruptedBanner chat={chat} />}
-      {node && node !== "orch" ? (
+      {node ? (
         <div className="border-t px-6 py-2.5 text-center text-[12px] text-muted-foreground">
           {nodeLabel} 기록입니다. 지시는{" "}
           <button className="text-primary hover:underline" onClick={() => void useStore.getState().select({ chatId: chat.id })}>
@@ -296,6 +297,7 @@ function ChatHeader({ chat, project, nodeLabel, masterExpression, onSearch }: { 
             <span className={cn("min-w-0 break-words", mobile && "truncate")} data-testid="chat-title">
               {chat.title}
             </span>
+            {!chat.projectCoordinator && <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">#{chat.id}</span>}
             {nodeLabel && <span className="shrink-0 font-normal text-muted-foreground">· {nodeLabel}</span>}
           </div>
           {mobile && <div className="truncate text-[11.5px] text-muted-foreground">{project.name}</div>}

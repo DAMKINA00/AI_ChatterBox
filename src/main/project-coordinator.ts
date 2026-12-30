@@ -11,7 +11,7 @@ export const PROJECT_TOOLS: ToolDef[] = [
   },
   {
     name: "dispatch_threads",
-    description: "사용자가 요청한 실행 작업만 한 번에 전달합니다. 기존 채팅은 chatId, 새로운 독립 작업은 title을 지정하세요. 접수 결과만 반환합니다.",
+    description: "사용자가 요청한 실행 작업만 한 번에 전달합니다. 기존 채팅은 chatId, 새로운 독립 작업은 title을 지정하세요. 배정과 최종 답변은 앱이 대화에 자동 표시합니다. 배정 확인 문구를 반복하지 마세요.",
     inputSchema: { type: "object", additionalProperties: false, required: ["tasks"], properties: {
       tasks: { type: "array", minItems: 1, maxItems: 8, items: {
         type: "object", additionalProperties: false, required: ["message"], properties: {
@@ -35,7 +35,7 @@ export function projectInstructions(agent: AgentKind) {
     "새로운 단일 작업은 새 채팅 하나로 충분하다. 서로 독립인 결과물만 동시에 나눈다. 같은 파일을 수정하거나 순서가 있는 작업은 같은 채팅에서 수행한다. 검증·리뷰를 별도 작업으로 늘리지 않는다.",
     "전달할 때 원래 요청의 제약, 담당 지정과 범위를 유지하고 필요하면 첨부 번호를 포함한다. 권한 확대, 승인, 재개, 중지 요청은 해당 채팅의 사용자 조작으로 안내한다.",
     "목록에 없는 채팅이나 결과는 " + prefix + "project_threads로 필요한 만큼만 조회한다. 배정은 " + prefix + "dispatch_threads로 한 번에 한다.",
-    "이미 접수된 작업을 반복하지 않는다. 배정 후 채팅 번호와 맡긴 일만 알리고 즉시 턴을 끝낸다. 접수는 완료가 아니다. 결과를 기다리며 조회를 반복하지 않는다.",
+    "작업 요청은 이해한 목표와 범위를 한 문장으로 먼저 설명한다. 배정한 일과 최종 답변은 앱이 자동 표시한다. 배정 후에는 실패나 사용자 결정이 필요한 사항만 말하고 턴을 끝낸다. 접수·대기 안내와 미완료 단서를 반복하지 말고, 결과를 추측하거나 반복 조회하지 않는다.",
   ].join("\n");
 }
 
@@ -101,13 +101,16 @@ export async function dispatchThreads(chats: ChatManager, parent: Chat, instruct
     try {
       // Each event owns its attachment row. Do not re-link the original message's attachments.
       for (const file of files) ids.push(store.addAttachment(thread.id, file.name, file.path, file.mime, file.size).id);
-      const accepted = await chats.submit(thread.id, "[프로젝트 대화에서 전달]\n" + message, ids, "next");
+      // Record the link before the child driver can reply, including synchronous failures.
+      const accepted = await chats.submit(thread.id, "[프로젝트 대화에서 전달]\n" + message, ids, "next", undefined, threadEventId => {
+        chats.emit(parent.id, "orch", null, {
+          type: "notice", threadId: thread.id, sourceInstruction: instructionId, threadEventId,
+          threadUpdate: { title: thread.title, state: queued ? "queued" : "assigned" }, text: message,
+        });
+      });
       if (!accepted) throw new Error("지시가 접수되지 않았습니다.");
       if (!target) chats.updateChat(thread.id, { title });
-      const state = queued ? "다음 단계에 전달" : target ? "이어서 요청" : "새 작업 접수";
-      chats.emit(parent.id, "orch", null, { type: "notice", threadId: thread.id, sourceInstruction: instructionId, threadEventId: accepted,
-        text: state + " · #" + thread.id + " " + thread.title });
-      return { chatId: thread.id, title: thread.title, state };
+      return { chatId: thread.id, title: thread.title, state: queued ? "queued" : "assigned" };
     } catch (error) {
       for (const id of ids) store.deleteAttachment(id);
       if (!target && !store.hasUserEvent(thread.id)) store.deleteChat(thread.id);

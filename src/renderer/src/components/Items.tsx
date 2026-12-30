@@ -33,6 +33,7 @@ import { AgentAvatar, type AvatarSize } from "./AgentAvatar";
 import { effortLabel } from "./EffortPicker";
 import { Badge, Button, Input } from "./ui";
 import { WorkingIndicator } from "./WorkingIndicator";
+import { ItemTime, ConsultTime } from "./ItemTime";
 import { formatElapsed } from "../lib/time";
 import { ChatSearchQuery } from "./ChatSearch";
 import { ReviewResultView } from "./ReviewResult";
@@ -44,7 +45,7 @@ import { consultReason } from "../../../shared/room-message";
 import { WORKER_ACCEPTANCE } from "../lib/worker-activity";
 
 /**
- * The main ("전체 대화") view reads as the group chat: long texts fold, consult summaries and work logs open on
+ * The unified main view reads as the group chat: long texts fold, consult summaries and work logs open on
  * request. Every other view shows the full originals as before.
  */
 export const MainTimeline = createContext(false);
@@ -57,24 +58,6 @@ const TONE_TEXT: Record<Tone, string> = { orch: "text-orch", claude: "text-claud
 export function useRole(chatId: number, role: Role | null | undefined) {
   const agents = useStore((s) => s.agents[chatId]);
   return { name: roleName(role, agents), tone: roleTone(role, agents) as Tone };
-}
-
-function formatItemTime(at: number) {
-  const date = new Date(at);
-  return {
-    label: `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`,
-    title: date.toLocaleString(),
-    dateTime: date.toISOString(),
-  };
-}
-
-function ItemTime({ at }: { at: number }) {
-  const time = formatItemTime(at);
-  return (
-    <time className="shrink-0 pt-1 text-[11px] tabular-nums text-muted-foreground" dateTime={time.dateTime} title={time.title} data-testid="item-time">
-      {time.label}
-    </time>
-  );
 }
 
 export function RoleName({ chatId, role, size = 24, expression, avatar = true }: { chatId: number; role: Role; size?: AvatarSize; expression?: AgentExpression | string | null; avatar?: boolean }) {
@@ -159,8 +142,9 @@ function workMetadata(events: readonly import("../../../shared/types").TimelineE
     if (e.node !== "orch" || (e.role != null && e.role !== "orch")) continue;
     const key = "e" + e.id;
     if (e.event.type === "dispatch") {
+      if (e.event.brief) continue;
       dispatches.add(key);
-      // The combined timeline omits top-level tools. Prefer the first visible dispatch.
+      // Keep the master’s brief visible. Fold only the internal routing details.
       if (!first || !dispatches.has(first)) first = key;
     } else if (e.event.type === "tool_call" && !e.event.name.includes("chatterbox_bridge") && e.event.name !== "set_expression") first ??= key;
     if (e.event.type === "turn_end") {
@@ -179,7 +163,7 @@ function groupItems(items: Item[], work?: ReturnType<typeof workMetadata>): Item
     // Fold successful master activity only. Unresolved approvals, errors, file diffs,
     // worker reports and requests for user input never go into the disclosure.
     if (work && ((item.kind === "tool" && item.role === "orch" && item.result?.ok && !item.diffs?.length) ||
-        (item.kind === "auto" && item.decision === "allow") || work.dispatches.has(item.key))) {
+        (item.kind === "auto" && item.decision === "allow") || (item.kind === "peer" && item.to === "orch") || work.dispatches.has(item.key))) {
       const last = entries.at(-1);
       const elapsed = work.times.get(item.key);
       if (last?.kind === "work" && !elapsed) last.items.push(item);
@@ -394,7 +378,7 @@ const ItemBody = memo(function ItemBody({ item, chatId, nested }: { item: Item; 
   switch (item.kind) {
     case "peer":
       return <div className="rounded-md border border-dashed px-3 py-2" data-testid="peer-message">
-        <div className="mb-1 text-[12px] font-medium">{roleName(item.from, agents)} → {roleName(item.to, agents)} · 협업 메시지</div>
+        <div className="mb-1 text-[12px] font-medium">{roleName(item.from, agents)} → {roleName(item.to, agents)} · 협업 메시지 <ItemTime at={item.at} /></div>
         <div data-chat-search-text><Markdown text={item.text} /></div>
       </div>;
     case "user":
@@ -409,10 +393,10 @@ const ItemBody = memo(function ItemBody({ item, chatId, nested }: { item: Item; 
               {item.submission === "failed" ? "전송 실패" : "보내는 중"}
             </span> : item.queued && item.delivery === "next" ? <span>다음 단계 전달</span> : null}
             <span className="chat-actions">
-              <ItemTime at={item.at} />
               {item.text && <CopyButton text={item.text} full={clipFull} label="내 메시지 복사" />}
               {forkId && <ForkMessageButton chatId={chatId} eventId={forkId} preview={item.text} />}
             </span>
+            <ItemTime at={item.at} />
           </div>
         </div>
       );
@@ -443,12 +427,14 @@ const ItemBody = memo(function ItemBody({ item, chatId, nested }: { item: Item; 
       if (conversation && item.role === "orch") return (
         <div className="chat-answer group" data-testid="agent-message" data-role={item.role} data-expression={item.expression} aria-label={MASTER_LABEL}>
           <MessageBody text={item.text} streaming={item.streaming} fold={false} />
-          {item.streaming ? <span className="inline-block size-2 animate-pulse-dot rounded-full bg-foreground" /> :
-            <div className="chat-meta"><span className="chat-actions">
+          {item.streaming && <span className="inline-block size-2 animate-pulse-dot rounded-full bg-foreground" />}
+          <div className="chat-meta">
+            <ItemTime at={item.at} />
+            {!item.streaming && <span className="chat-actions">
               <CopyButton text={item.text} full={clipFull} label="메시지 복사" />
               {forkId && <ForkMessageButton chatId={chatId} eventId={forkId} preview={item.text} />}
-              <ItemTime at={item.at} />
-            </span></div>}
+            </span>}
+          </div>
         </div>
       );
       return (
@@ -476,6 +462,7 @@ const ItemBody = memo(function ItemBody({ item, chatId, nested }: { item: Item; 
         <RoleName chatId={chatId} role={item.role} />
         <span data-chat-search-text>{WORKER_ACCEPTANCE}</span>
         <span className="text-[11px] text-muted-foreground" title="에이전트 실행기에 작업이 전달됐습니다.">자동 확인</span>
+        <ItemTime at={item.at} />
       </div>;
     case "tool":
       return <ToolCard item={item} chatId={chatId} nested={nested} />;
@@ -502,12 +489,53 @@ const ItemBody = memo(function ItemBody({ item, chatId, nested }: { item: Item; 
     case "artifacts":
       return <ArtifactCard item={item} nested={nested} />;
     case "notice":
-      if (item.detail) return <SystemNotice text={item.text} detail={item.detail} />;
-      return <Notice tone={item.tone}><span data-chat-search-text>{item.text}</span></Notice>;
+      if (item.threadId && item.threadUpdate) return <ThreadUpdate at={item.at} chatId={chatId} threadId={item.threadId} update={item.threadUpdate} text={item.text} />;
+      if (item.brief) return <div className="min-w-0 space-y-1.5" data-testid="master-brief">
+        <div className="flex items-center gap-2"><RoleName chatId={chatId} role="orch" /><ItemTime at={item.at} /></div>
+        <div className="select-text text-[14px] leading-relaxed [overflow-wrap:anywhere]" data-chat-search-text>{item.brief}</div>
+        {!item.text.endsWith(" · " + item.brief) && <details className="text-xs text-muted-foreground">
+          <summary className="cursor-pointer">배정 근거</summary><div className="mt-1 select-text">{item.text}</div>
+        </details>}
+      </div>;
+      if (item.detail) return <SystemNotice at={item.at} text={item.text} detail={item.detail} />;
+      return <Notice tone={item.tone}><span data-chat-search-text>{item.text}</span> <ItemTime at={item.at} /></Notice>;
     case "fork":
       return <ForkContextCard item={item} />;
   }
 });
+
+const THREAD_LABEL = { assigned: "작업 배정", queued: "다음 단계", delegated: "담당 지정", result: "작업 결과", error: "오류", stopped: "중지", plan: "계획 확인" };
+
+function ThreadUpdate({ at, chatId, threadId, update, text }: {
+  at: number;
+  chatId: number; threadId: number; update: NonNullable<Extract<Item, { kind: "notice" }>["threadUpdate"]>; text: string;
+}) {
+  const select = useStore(s => s.select);
+  const available = useStore(s => {
+    const parent = s.chats.find(c => c.id === chatId);
+    return parent?.projectCoordinator && s.chats.some(c => c.id === threadId && c.projectId === parent.projectId && !c.archived);
+  });
+  const result = update.state === "result";
+  return <section data-testid="thread-update" data-state={update.state}
+    className={cn("min-w-0 rounded-xl border bg-card/70 px-3.5 py-3", result && "border-success/30", update.state === "error" && "border-destructive/40")}>
+    <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+      <span className={cn("font-semibold text-orch", result && "text-success", update.state === "error" && "text-destructive")}>
+        {update.worker ? "마스터 → " + update.worker : THREAD_LABEL[update.state]}
+      </span>
+      <button type="button" disabled={!available} onClick={() => void select({ chatId: threadId })}
+        className="flex min-w-0 max-w-full items-center gap-1 rounded text-muted-foreground enabled:hover:text-foreground enabled:hover:underline"
+        title={available ? "작업 채팅 열기" : "채팅을 열 수 없습니다"}>
+        <span className="shrink-0 tabular-nums">#{threadId}</span><span className="truncate">{update.title}</span>
+        {available && <ChevronRight className="size-3.5 shrink-0" />}
+      </button>
+      <ItemTime at={at} />
+    </div>
+    <div className="min-w-0 select-text text-[13px] leading-relaxed [overflow-wrap:anywhere]">
+      {result || update.state === "plan" ? <MessageBody text={text} streaming={false} fold /> :
+        <div data-chat-search-text className="whitespace-pre-wrap">{text}</div>}
+    </div>
+  </section>;
+}
 
 const LONG_MESSAGE_CHARS = 700;
 const LONG_MESSAGE_LINES = 12;
@@ -547,7 +575,7 @@ function MessageBody({ text, streaming, fold }: { text: string; streaming: boole
 }
 
 /** An app status line from the group chat: never shown as something a worker said. */
-function SystemNotice({ text, detail }: { text: string; detail: string }) {
+function SystemNotice({ at, text, detail }: { at: number; text: string; detail: string }) {
   const searching = !!useContext(ChatSearchQuery).trim();
   const [open, setOpen] = useState(false);
   const shown = open || searching;
@@ -556,6 +584,7 @@ function SystemNotice({ text, detail }: { text: string; detail: string }) {
       <div className="flex items-center gap-3">
         <span className="h-px flex-1 bg-border" />
         <span data-chat-search-text>{text}</span>
+        <ItemTime at={at} />
         {!searching && (
           <button type="button" className="shrink-0 underline-offset-2 hover:text-foreground hover:underline" data-testid="room-system-expand" aria-expanded={shown} onClick={() => setOpen(!open)}>
             {shown ? "접기" : "자세히"}
@@ -810,7 +839,7 @@ function ApprovalCard({ item, chatId }: { item: Extract<Item, { kind: "approval"
         </Button>
       )}
       {!status && !masterView && (
-        <Button size="sm" onClick={() => void select({ chatId, node: "orch" })} data-testid="approval-open-master">마스터 대화에서 확인</Button>
+        <Button size="sm" onClick={() => void select({ chatId })} data-testid="approval-open-master">메인 대화에서 확인</Button>
       )}
       {!status && masterView && (
         // Phones (remote web): 44px buttons.
@@ -901,6 +930,7 @@ function ConsultCard({ item, chatId }: { item: Extract<Item, { kind: "consult" }
   const hasReport = (status !== "running" && !!item.summary?.trim()) || (item.consultKind === "review" && !!reviewData.review);
   // A failure stays readable in the main view without opening the full report (account metadata skipped).
   const reason = main && status !== "running" && status !== "done" ? consultReason(item.summary) : undefined;
+  const masterAssignment = main && item.from === "orch";
   const requestBrief = item.request.split("\n").find((line) => line.trim())?.trim() ?? "(요청 내용 없음)";
   const actualEffort = consult?.effort;
   const effortTitle = `CLI에 전달한 설정입니다. 서비스 정책에 따라 조정될 수 있습니다.${consult?.requestedEffort && consult.requestedEffort !== actualEffort ? ` 마스터 요청: ${consult.requestedEffort}` : ""}`;
@@ -909,7 +939,7 @@ function ConsultCard({ item, chatId }: { item: Extract<Item, { kind: "consult" }
       <div className="flex items-center gap-2 px-3 py-2">
         <button
           type="button"
-          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+          className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-left"
           data-testid="consult-request-toggle"
           aria-expanded={showRequest}
           aria-label={searching ? "검색 중 요청 펼침" : `요청 ${showRequest ? "접기" : "펼치기"}`}
@@ -921,20 +951,21 @@ function ConsultCard({ item, chatId }: { item: Extract<Item, { kind: "consult" }
           <ArrowRight className="size-3.5 text-muted-foreground" />
           <RoleName chatId={chatId} role={item.to} size={24} />
           <Badge>{CONSULT_KIND_LABEL[item.consultKind]}</Badge>
+          <ConsultTime at={item.at} endedAt={item.endedAt} />
           {actualEffort !== undefined && (
             <Badge data-testid="consult-effort" data-effort={actualEffort} aria-label={`CLI 추론 설정 ${effortLabel(actualEffort)}`} title={effortTitle}>
               추론 {effortLabel(actualEffort)}
             </Badge>
           )}
           {item.scope && item.scope.length > 0 && (
-            <span className="shrink-0 font-mono text-[11px] text-muted-foreground" title={item.scope.join(", ")}>
+            <span className="min-w-0 max-w-full truncate font-mono text-[11px] text-muted-foreground" title={item.scope.join(", ")}>
               {item.scope.join(", ").slice(0, 40)}
             </span>
           )}
-          <span className="shrink-0 text-[11px] text-muted-foreground">요청</span>
+          {!masterAssignment && <><span className="shrink-0 text-[11px] text-muted-foreground">요청</span>
           <span data-testid="consult-request-brief" className="min-w-0 flex-1 truncate text-[12.5px] text-muted-foreground">
             {requestBrief}
-          </span>
+          </span></>}
           {item.attachments.length > 0 && <span className="shrink-0 text-[11px] text-muted-foreground">첨부 {item.attachments.length}개</span>}
         </button>
         {item.files && item.files.length > 0 && <Badge>파일 {item.files.length}개</Badge>}
@@ -946,6 +977,9 @@ function ConsultCard({ item, chatId }: { item: Extract<Item, { kind: "consult" }
           열기
         </Button>
       </div>
+      {masterAssignment && !showRequest && <div className="px-3 pb-2.5">
+        <div data-testid="consult-request-brief" className="line-clamp-3 select-text whitespace-pre-wrap text-[13px] leading-relaxed [overflow-wrap:anywhere]">{item.request}</div>
+      </div>}
       {item.reason && (
         <div className="border-t px-3 py-1.5 text-[11.5px] text-muted-foreground select-text" data-testid="consult-reason">
           배정 이유 · <span data-chat-search-text>{item.reason}</span>
@@ -1034,13 +1068,13 @@ function AskCard({ item, chatId }: { item: Extract<Item, { kind: "ask" }>; chatI
     <div className={cn("space-y-2.5 rounded-xl border p-3", expired ? "border-border bg-muted/20" : "border-primary/40 bg-primary/6")} data-testid="ask-card" data-ask-id={item.id} data-expired={expired || undefined} tabIndex={-1}>
       <div className="flex items-center gap-2 text-[13px] font-semibold">
         <MessageCircleQuestion className="size-4 text-primary" />
-        마스터의 질문
+        마스터의 질문 <ItemTime at={item.at} />
         {expired && <span className="text-[12px] font-normal text-muted-foreground">종료됨</span>}
       </div>
       <div data-chat-search-text><Markdown text={item.question} /></div>
       {expired ? <div className="text-[12.5px] text-muted-foreground">이미 종료되었거나 만료된 질문입니다.</div> : response !== undefined ? (
         <div className="text-[12.5px] text-muted-foreground">
-          답변: <span data-chat-search-text className="text-foreground">{response}</span>
+          답변: <span data-chat-search-text className="text-foreground">{response}</span> {item.answeredAt !== undefined && <ItemTime at={item.answeredAt} />}
         </div>
       ) : (
         <>

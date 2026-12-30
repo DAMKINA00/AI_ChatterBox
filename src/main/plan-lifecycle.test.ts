@@ -699,8 +699,9 @@ test("project routing continues one thread and starts a separate one once, with 
     assert.equal(f.master().sendCalls.length, 2);
     await f.engine.call(image.id, "orch", "route_request", { mode: "direct", reason: "fixture" });
     f.driverFor(image.id, "orch").finish(true, false, "image result");
-    const updates = () => f.store.events(root.id).filter(e => e.event.type === "notice" && e.event.threadId === image.id && e.event.text.includes("응답 도착"));
+    const updates = () => f.store.events(root.id).filter(e => e.event.type === "notice" && e.event.threadId === image.id && e.event.threadUpdate?.state === "result");
     assert.equal(updates().length, 1);
+    assert.equal((updates()[0].event as { text: string }).text, "image result");
     const details = await call("project_threads", { chatId: image.id });
     assert.match(details.content[0].text, /image result/);
     await f.chats.send(image.id, "direct follow-up", []);
@@ -710,6 +711,50 @@ test("project routing continues one thread and starts a separate one once, with 
     f.driverFor(root.id, "orch").finish();
     assert.equal(f.store.chat(root.id)?.status, "done");
     assert.ok(f.master().running);
+  } finally { f.close(); }
+});
+
+test("the project timeline links the actual worker assignment and final answer once across restart", async () => {
+  const f = fixture();
+  try {
+    const root = f.store.projectConversation(f.project.id);
+    await f.chats.send(root.id, "수정해 주세요", []);
+    const batch = await f.engine.call(root.id, "orch", "dispatch_threads", { tasks: [{ title: "수정", message: "표를 고쳐 주세요" }] });
+    assert.equal(batch.isError, false);
+    f.driverFor(root.id, "orch").finish();
+    const child = f.store.projectThreads(f.project.id).find(c => c.title === "수정")!;
+    const worker = f.store.createAgent(child.id, "claude", "표");
+    const call = (name: string, args: object) => f.engine.call(child.id, "orch", name, args);
+    await call("route_request", { mode: "delegated", reason: "구현", brief: "표의 잘림을 수정하겠습니다." });
+    const job = call("ask", { to: worker.nickname, kind: "implement", message: "표의 너비를 조정하세요", scope: ["src/**"], reason: "표 담당" });
+    await waitFor(() => f.driverFor(child.id, worker.key).running);
+    const updates = (store: Store) => store.events(root.id).flatMap(({ event }) => event.type === "notice" && event.threadId === child.id && event.threadUpdate ? [[event.threadUpdate.state, event.threadUpdate.worker, event.text]] : []);
+    assert.deepEqual(updates(f.store), [["assigned", undefined, "표를 고쳐 주세요"], ["delegated", worker.nickname, "표의 너비를 조정하세요"]]);
+    f.driverFor(child.id, worker.key).finish(true, false, "내부 로그");
+    await job;
+    f.driverFor(child.id, "orch").finish(true, false, "표를 수정했습니다. **검사 통과**");
+    assert.deepEqual(updates(f.store).at(-1), ["result", undefined, "표를 수정했습니다. **검사 통과**"]);
+    assert.equal(f.store.coordinatorForTurn(child), undefined);
+    assert.equal(f.store.chat(root.id)?.unread, true);
+    const next = await f.reopen();
+    try {
+      assert.equal(updates(next.store).length, 3);
+      await next.chats.send(root.id, "무슨 결과야?", []);
+      assert.match(next.driverFor(root.id, "orch").sendCalls[0].text, /검사 통과/);
+    } finally { next.store.close(); }
+  } finally { f.close(); }
+});
+
+test("a child startup error is routed to the parent without copying a previous answer", async () => {
+  const f = fixture();
+  try {
+    const root = f.store.projectConversation(f.project.id);
+    await f.chats.send(root.id, "해줘", []);
+    f.chats.driver = async () => { throw new Error("시작 실패"); };
+    await f.engine.call(root.id, "orch", "dispatch_threads", { tasks: [{ chatId: f.chat.id, message: "실행" }] });
+    await waitFor(() => f.store.chat(f.chat.id)?.status === "error");
+    const update = f.store.events(root.id).find(e => e.event.type === "notice" && e.event.threadUpdate?.state === "error");
+    assert.equal(update?.event.type === "notice" && update.event.text, "시작 실패");
   } finally { f.close(); }
 });
 

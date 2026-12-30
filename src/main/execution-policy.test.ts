@@ -315,6 +315,7 @@ test("critical routing persists on resume, cannot be downgraded, and gates write
   const events: any[] = [{ id: 17, event: { type: "user", text: "critical fault" } }];
   chats.emit = (_id: number, _node: string, _role: string, event: any) => events.push({ id: events.length + 18, event });
   chats.store.events = () => events;
+  chats.store.event = (_chat: number, id: number) => events.find(e => e.id === id);
   chats.store.listAgents = () => [
     { key: "w1", kind: "claude", nickname: "클로드 1호", status: "active" },
     { key: "w2", kind: "gpt", nickname: "지피티 1호", status: "active" },
@@ -327,6 +328,7 @@ test("critical routing persists on resume, cannot be downgraded, and gates write
   assert.equal((await route({ dualInvestigation: "true" })).isError, true);
   assert.equal((await route({ dualInvestigation: true, mode: "direct" })).isError, true);
   assert.ok(!(await route({ dualInvestigation: true })).isError);
+  assert.match(events.at(-1).event.brief, /critical fault/);
   assert.ok(!(await route({ dualInvestigation: false })).isError);
   assert.equal(events.at(-1).event.dualInvestigation, true);
   assert.equal((await route({ mode: "direct" })).isError, true);

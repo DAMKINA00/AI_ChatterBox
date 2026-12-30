@@ -300,6 +300,7 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async select(sel) {
+    if (sel?.node === "orch") sel = { chatId: sel.chatId };
     set({ selection: sel });
     if (!sel) return;
     localStorage.setItem("lastChat", String(sel.chatId));

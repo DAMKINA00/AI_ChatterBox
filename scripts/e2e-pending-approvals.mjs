@@ -276,7 +276,7 @@ try {
     return !!output && !!pending && !!(output.compareDocumentPosition(pending) & Node.DOCUMENT_POSITION_FOLLOWING);
   }));
 
-  await openNode(page, 1, "마스터 대화");
+  await openChat(page, 1);
   const orchPending = page.locator('[data-testid="pending-approvals"]');
   await orchPending.waitFor({ state: "visible" });
   check("orch view keeps the same pending order and bottom section", (await pendingTitles(page)).join("|") === initialTitles.join("|") && (await orchPending.locator('[data-testid="approval"]').count()) === 2);
@@ -296,7 +296,7 @@ try {
     (await workerPendingCard.locator('[data-testid="approve-once"], [data-testid="approve-chat"], [data-testid="approve-deny"]').count()) === 0 &&
     (await workerPendingCard.locator('[data-testid="approval-open-master"]').count()) === 1);
   await workerPendingCard.locator('[data-testid="approval-open-master"]').click();
-  await page.waitForFunction(() => document.querySelector('[data-testid="chat-title"]')?.parentElement?.textContent?.includes("마스터 대화"));
+  await page.getByTestId("pending-approvals").waitFor({ state: "visible" });
   check("worker navigation opens master with both pending requests", (await pendingTitles(page)).length === 2);
 
   await openChat(page, 1);
@@ -307,7 +307,7 @@ try {
     (await consultPendingCard.locator('[data-testid="approve-once"], [data-testid="approve-chat"], [data-testid="approve-deny"]').count()) === 0 &&
     (await consultPendingCard.locator('[data-testid="approval-open-master"]').count()) === 1);
   await consultPendingCard.locator('[data-testid="approval-open-master"]').click();
-  await page.waitForFunction(() => document.querySelector('[data-testid="chat-title"]')?.parentElement?.textContent?.includes("마스터 대화"));
+  await page.getByTestId("pending-approvals").waitFor({ state: "visible" });
 
   await page.setViewportSize({ width: 900, height: 560 });
   const timeline = page.locator('[data-testid="timeline"]');
